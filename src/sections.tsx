@@ -3,6 +3,7 @@ import { ButtonItem } from "@decky/ui";
 import { useState } from "react";
 import { api, type HistoryPoint, type State } from "./api";
 import { openBackups } from "./backup";
+import { BatteryButton } from "./batterypage";
 import { HistoryChart } from "./charts";
 import { FanTestButton } from "./fantest";
 import { KidGroup } from "./kid";
@@ -11,54 +12,20 @@ import { HandheldGroup } from "./pick";
 import { canCover } from "./lowbattery";
 import { AdvancedPower, HeatGroup } from "./power";
 import {
-  batteryFlow, biosNote, chargerSays, chargeVerdict, diagnosisLines, diagnosisVerdict, list, me, modeChanged, modeNow, num, pair, powerLights, progress, railNames, recorded, sourceName, timeLeft,
+  biosNote, diagnosisLines, diagnosisVerdict, list, me, modeChanged, modeNow, num, pair, powerLights, progress, railNames, recorded, sourceName,
 } from "./say";
 import { T } from "./strings";
 import { openWelcome } from "./welcome";
-import { deg, Group, Note, Row, runsDown, Slide, Toggle, VerdictBox, watts, type Act } from "./ui";
+import { deg, Group, Note, Row, Slide, Toggle, VerdictBox, watts, type Act } from "./ui";
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export function BatterySection({ state, act }: { state: State; act: Act }) {
   const B = T.battery;
-  const { settings: s, sensors: x, power, charging, health } = state;
-  const verdict = chargeVerdict(charging);
-  const wh = (v: number) => v.toLocaleString(T.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const { settings: s, power } = state;
   return (
     <>
-      <Row>
-        <div className="sl-card sl-kv">
-          <span>{B.level}</span>
-          <span>
-            {list(`${x.battery_pct ?? "–"}%`, batteryFlow(x))}
-          </span>
-          {runsDown(x) && (
-            <>
-              <span>{B.left}</span>
-              <span>{timeLeft(state.battery.minutes_left)}</span>
-            </>
-          )}
-          <span>{B.charger}</span>
-          <span>{chargerSays(charging)}</span>
-          <span>{B.health}</span>
-          <span>{health.percent == null ? B.notSaid : `${health.percent}%`}</span>
-          {health.full_wh != null && health.new_wh != null && (
-            <>
-              <span>{B.holds}</span>
-              <span>{B.holdsNow(wh(health.full_wh), wh(health.new_wh))}</span>
-            </>
-          )}
-          <span>{B.cycles}</span>
-          <span>{health.cycles ?? B.notSaid}</span>
-        </div>
-        {verdict && (
-          <div style={{ marginTop: 8 }}>
-            <VerdictBox v={verdict} />
-          </div>
-        )}
-      </Row>
-      {health.percent != null && health.percent < 80 && <Note warn>{B.worn}</Note>}
-      <Note>{B.readings}</Note>
+      <BatteryButton state={state} />
       <Toggle label={B.tellWeak} help={B.tellWeakHelp} on={s.charger_notice} set={(v) => act(api.setSetting("charger_notice", v, state.source.shown))} />
       <Toggle label={B.empty} help={B.emptyHelp} on={s.battery_warning} set={(v) => act(api.setSetting("battery_warning", v, state.source.shown))} />
       {s.battery_warning && (

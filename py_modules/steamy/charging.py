@@ -61,7 +61,7 @@ def health(s, bat):
     if share is None or not 0.05 < share < 1.5:
         share, whole = None, [None, None]
     cycles = s.int(f"{bat}/cycle_count")
-    return {"percent": share and min(100, round(share * 100)), "full_wh": whole[0], "new_wh": whole[1],
+    return {"percent": share and min(100, round(share * 100)), "full_wh": whole[0], "new_wh": whole[1], "volts": volts or None,
             "cycles": cycles if cycles and 0 < cycles < 20000 else None}      # 0 is also written for "does not say"
 
 

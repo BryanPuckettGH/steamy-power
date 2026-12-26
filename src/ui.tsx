@@ -2,7 +2,7 @@
 // Fans, Copyright (c) 2026 marcodifatta, BSD-3-Clause.
 import { Focusable, PanelSectionRow, SliderField, ToggleField } from "@decky/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FaCheck, FaChevronDown, FaChevronRight, FaFan } from "react-icons/fa";
+import { FaCheck, FaCheckCircle, FaChevronDown, FaChevronRight, FaCircleNotch, FaFan, FaRegCircle } from "react-icons/fa";
 import { HOT, OK, WARM } from "./charts";
 import type { State } from "./api";
 import { exactly, type Verdict } from "./say";
@@ -183,6 +183,27 @@ export const Press = ({ on, onPress, children }: { on?: boolean; onPress: () => 
     {children}
   </Focusable>
 );
+
+export type Step = { state: "done" | "busy" | "todo"; text: string; detail?: string };
+
+/** What has to be right, or what is being done, with a check mark for each part that is. */
+export function Steps({ steps }: { steps: Step[] }) {
+  return (
+    <div className="sl-steps">
+      {steps.map(({ state, text, detail }) => (
+        <div key={text} className={`sl-step ${state}`}>
+          <span className={state === "busy" ? "sl-spin" : undefined}>
+            {state === "done" ? <FaCheckCircle /> : state === "busy" ? <FaCircleNotch /> : <FaRegCircle />}
+          </span>
+          <div>
+            {text}
+            {detail && <small>{detail}</small>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** One of several choices in a pop-up. */
 export function Card(props: { on: boolean; icon: ReactNode; title: string; text: string; pick: () => void }) {

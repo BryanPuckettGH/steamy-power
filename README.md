@@ -119,6 +119,7 @@ It takes 1 or 2 minutes. No test, no change: until it has passed, the fan stays 
 - **Charging:** how many watts go into the battery, what your charger offers, and a plain answer when the battery goes down although it is plugged in. The watts at the battery are measured. The charger's are what it promised when you plugged it in, because nothing in a Legion Go tells what flows through the cable.
 - **A charger that is too weak:** a window says how fast it charges and offers fewer watts, so that you can play and charge at once. Your own choice comes back when you unplug. You can turn it off.
 - **Battery health:** how much a full battery still holds compared with a new one, and its charge cycles. The battery counts both itself, the app only reads them. Not every handheld reports everything.
+- **Battery test:** measures what the battery really gives. A checklist turns green when the charger is in, the battery is at 100% and no game is running. You press Start, unplug it, and it runs down to about 5% over a few hours with the same power, fan and brightness all the time. Then you see what it holds now, what it held when new and what is lost (percent, Wh and mAh), and how long a new one would have lasted. It is an estimate: the test stops before empty, and the watts come from the battery's own sensor. All settings come back afterwards, also after a crash.
 - **Heat:** a warning when it gets hot, and lower watts when it stays hot.
 - **Six languages:** English, Spanish, German, French, Portuguese and Chinese. The app follows the language of Steam. A computer translated them, so [corrections are welcome](https://github.com/BryanPuckettGH/steamy-power/issues/new/choose).
 - **Kid Mode:** a four digit PIN in front of every setting. It cannot stop someone from removing the app or using Desktop Mode. Forgot the PIN? Uninstall the app in Decky's settings and install it again.
@@ -185,6 +186,7 @@ pnpm run package   # the two zips in download/
 | `py_modules/steamy/devices.py` | Which handheld is this? Found by itself, or picked by hand |
 | `py_modules/steamy/handhelds.py` | What each handheld can do, and its watts |
 | `py_modules/steamy/charging.py` | What the battery and the charger say: charging speed, the charger's watts, health |
+| `py_modules/steamy/batterytest.py` | The battery test: a steady load, what comes out of the battery, the result |
 | `py_modules/steamy/power.py` | Watts, power modes, graphics, processor, charge limit, putting everything back |
 | `py_modules/steamy/fan.py` | The Legion Go's fan: control, speed check, recovery |
 | `py_modules/steamy/curvefan.py` | Fans that Linux can steer: ROG Ally, MSI Claw |

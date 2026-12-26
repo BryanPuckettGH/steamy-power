@@ -114,6 +114,13 @@ const CSS = `
 .sl-press.gpfocus, .sl-press:hover { outline: 2px solid #fff; }
 .sl-reading { flex: 2; align-self: center; text-align: center; font-size: 14px; font-weight: 600; }
 
+.sl-steps { display: flex; flex-direction: column; gap: 10px; }
+.sl-step { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; font-weight: 600; }
+.sl-step > span { display: inline-flex; margin-top: 1px; font-size: 18px; flex: none; color: ${TEXT_FAINT}; }
+.sl-step.done > span { color: #6ee7a0; }
+.sl-step.busy > span { color: var(--accent); animation-duration: 1.2s; }
+.sl-step small { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; line-height: 1.35; color: ${TEXT_DIM}; }
+
 .sl-line { height: 1px; background: rgba(255,255,255,.22); margin: 16px 0 10px; }
 
 .sl-modes { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; width: 100%; }

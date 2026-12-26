@@ -1,5 +1,17 @@
 [
   {
+    "version": "3.4.0",
+    "date": "2026-12-26",
+    "changes": [
+      "New: a real battery test, in its own window. A checklist turns green when the charger is in, the battery is at 100% and no game is running. Then you press Start and pull out the charger, and the app does the rest.",
+      "It sets the screen, the fan and the power, shows you each one, and keeps them the same while the battery runs down to about 5%. That takes a few hours, so start it when nobody wants to play.",
+      "At the end you see what your battery really holds now, what it held when it was new, and what it has lost, in percent, watt-hours and mAh. You also see how long a new battery would have lasted in the same test. Your last tests are kept, so you can compare.",
+      "The result is an estimate, because the test stops before the battery is empty. If the handheld turns off in the middle, what was measured until then is still there.",
+      "All your settings come back at the end, when you stop the test, or when you plug in a charger.",
+      "Health, charging and the new test now have their own Battery page, so the menu is less crowded. The button is at the top of Battery and alerts."
+    ]
+  },
+  {
     "version": "3.3.0",
     "date": "2026-12-26",
     "changes": [

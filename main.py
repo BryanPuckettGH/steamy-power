@@ -17,7 +17,7 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, charging, counter, devices, fantest, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, system, update
+from steamy import anyreport, batterytest, charging, counter, devices, fantest, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, system, update
 from steamy.backups import Backups
 from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, easing, situation
 from steamy.curvefan import SLOWEST, CurveFan
@@ -154,6 +154,7 @@ class Plugin:
         self._bad_since = self._told = None
         self.losing = False           # on the charger, and the battery goes down. No reason to feel safe
         self.eased = None             # fewer watts while a weak charger is in: the name of the choice
+        self._test_saved = -1e9
         self._drains_since = None     # plugged in, and it goes down without a break
         self.weak_charger = False     # plugged in, and the battery still goes down
         self._once_plugged = False    # "charge to 100% once" has had a charger
@@ -191,6 +192,7 @@ class Plugin:
         self.freezer = lowbattery.Freezer(self.sys, os.path.join(RUNTIME, "paused-game.json"), decky.logger.error)
         self.button = lowbattery.RedButton(self.sys, os.path.join(RUNTIME, "power-light.json"), self.power, decky.logger.error)
         await self._warning_over()      # what a crash may have left behind
+        self.bt = batterytest.BatteryTest(self.sys, RUNTIME, decky.logger.error)
         self.saver = Saver(self.sys, os.path.join(RUNTIME, "battery-saver.json"), decky.logger.error)
         self.sensors, self.history = {}, deque(maxlen=300)
         self.rpm = None
@@ -306,6 +308,7 @@ class Plugin:
         if not hasattr(self, "power"):
             return
         await self._warning_over()        # before anything else: a game must never stay frozen
+        self.bt.end("interrupted")
         await self._stop_diagnosis()
         if self.fan_ok:
             self.fan.release()
@@ -366,6 +369,8 @@ class Plugin:
     @property
     def now(self):
         """The choices in use."""
+        if self.bt.running:
+            return Choices(easing(batterytest.CHOICE), None, self.power.current_profile, self.hand.fan_follows)
         if self.saving:
             return Choices(SAVING, None, self.power.current_profile, self.hand.fan_follows)
         if self.eased:
@@ -383,6 +388,8 @@ class Plugin:
         if not self.supported:
             return False
         await self._stop_diagnosis()
+        if self.bt.running:
+            await self._end_test("changed")
         before, source = self.now, self._which(source)
         data = copy.deepcopy(self._data(source))
         if change(self._choices(data)) is False:
@@ -401,7 +408,7 @@ class Plugin:
         return True
 
     def _in_use(self, source):
-        return not self.saving and not self.eased and self._data(source) is self._data(self._which(None))
+        return not self.saving and not self.eased and not self.bt.running and self._data(source) is self._data(self._which(None))
 
     async def _hand_over(self, before):
         """After other choices came into use. `before` are the ones until now. Parts we
@@ -498,6 +505,7 @@ class Plugin:
                 await self._watch_low_battery(now, s["ac_online"] and not self.losing, s["battery_pct"])
                 await self._watch_charger(s)
                 await self._watch_weak(now, s)
+                await self._watch_test(now, s)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
                 self._watch_noise(now, temp, s)
@@ -657,7 +665,7 @@ class Plugin:
         source, saving = situation((self.source, self.saving or self.saving_stopped), self.settings, plugged, percent)
         if not saving:
             self.saving_stopped = False
-        saving = saving and not self.saving_stopped
+        saving = saving and not self.saving_stopped and not self.bt.running
         if (source, saving) == (self.source, self.saving):
             self._switch_since = None
             return
@@ -670,7 +678,7 @@ class Plugin:
     async def _watch_low_battery(self, now, plugged, percent):
         """The window in the middle of the screen, see lowbattery.py."""
         s = self.settings
-        news = self.low.look(now, s["battery_warning"], s["battery_warning_level"], percent, plugged)
+        news = self.low.look(now, s["battery_warning"] and not self.bt.running, s["battery_warning_level"], percent, plugged)
         if news == "ask":
             self._event("battery_warning", battery=percent)
             await decky.emit("battery_empty", percent, self.low.number)
@@ -787,6 +795,84 @@ class Plugin:
 
     def _average_flow(self):
         return round(sum(self._flow) / len(self._flow), 1) if len(self._flow) >= 15 else None
+
+    # ------------------------------------------------------------ battery test
+    async def _watch_test(self, now, s):
+        """See batterytest.py. The page does the rest: the window, and Steam's timers for the screen."""
+        if self.bt.state is None:
+            return
+        before = self.now
+        # The other clock stands still while it sleeps.
+        news = self.bt.look(boottime(), s, bool(self.game["appid"]), tuple(self._health()[k] for k in ("new_wh", "volts")))
+        if self.bt.running and now - self._test_saved >= batterytest.SAVE_S:
+            self._test_saved = now
+            await asyncio.to_thread(self.bt.save)
+        if news:
+            await self._test_news(news, before)
+
+    async def _test_news(self, news, before):
+        last = self.bt.results[-1] if self.bt.results and news not in ("full", "running") else {}
+        self._event("battery_test", now=news, **{k: v for k, v in last.items() if k not in ("rows", "at", "reason")})
+        if news == "running":
+            self.eased = None
+        if news != "full":
+            # Not awaited: handing back the power is slow, and this can be the fan loop.
+            self.tasks.append(asyncio.get_running_loop().create_task(self._hand_over(before)))
+            self.tasks.append(asyncio.get_running_loop().create_task(asyncio.to_thread(self._hold_charge)))
+        await decky.emit("battery_test", news)
+
+    async def _end_test(self, why):
+        before = self.now
+        self.bt.end(why)
+        await self._test_news(why, before)
+
+    def _test_stops(self):
+        """Why it cannot start here and now, or None."""
+        s = self.sensors
+        if not self.supported or s.get("battery_w") is None or s.get("battery_pct") is None:
+            return "unreadable"
+        return "busy" if self._diagnosing() or self.bt.state else None
+
+    @setting
+    async def prepare_battery_test(self):
+        """Charges it to 100%, also past a charge limit. "started", or why not."""
+        why = self._test_stops()
+        if why:
+            return why
+        self.bt.begin(boottime())
+        self._event("battery_test", now="waiting", battery=self.sensors["battery_pct"])
+        await asyncio.to_thread(self._hold_charge)
+        return "started"
+
+    @setting
+    async def start_battery_test(self):
+        """Start was pressed. "started", or why not."""
+        if self.game["appid"]:
+            return "game"
+        return "started" if self.bt.start() else "notFull"
+
+    def _battery_view(self):
+        view, can = self.bt.view(), self._abilities()
+        if view["run"]:
+            fan = self.fan.view()["status"] if can["fan"] and self.now.fan() else "gave_up"
+            view["run"]["set"].update(
+                fan=None if fan in ("gave_up", "write_failed") else fan not in ("off", "settling", "recovering"),
+                power=self.power_status == "ok" and not self._force if can["power"] else None)
+        return {**view, "blocked": self._test_stops()}
+
+    async def stop_battery_test(self):
+        """Also with Kid Mode: pulling in the charger ends it too."""
+        if self.bt.state:
+            await self._end_test("cancelled")
+        return True
+
+    async def battery_test_timers(self, timers=None, keep=False):
+        """For the page: whether the screen has to stay on, and what Steam's timers were before.
+        With `keep` it hands them over first."""
+        if keep:
+            clean = timers and {str(k): int(v) for k, v in timers.items() if isinstance(v, int) and v > 0}
+            await asyncio.to_thread(self.bt.keep_timers, clean or None)
+        return {"awake": self.bt.running, "timers": self.bt.timers}
 
     def _promise(self):
         """What the USB-C port says. Without a charger only if it has changed since we look, because
@@ -1298,6 +1384,7 @@ class Plugin:
                        "waiting": self.saver.waiting(self._extras())},
             "battery": {"minutes_left": self._minutes_left(), "weak_charger": self.weak_charger},
             "charging": self._charging(), "health": self._health(), "eased": self.eased,
+            "battery_test": self._battery_view(),
             "sensors": self.sensors, "rpm": self.rpm, "mode": self._mode,
             "mode_change": None if self.mode_change is None else {
                 "was": self.mode_change["was"], "by_plugin": self.mode_change["by_plugin"],
@@ -1370,6 +1457,9 @@ class Plugin:
     def _hold_charge(self):
         """Every minute as well, because a restart or SteamOS can change it."""
         s = self.settings
+        if self.bt.fills:
+            self.power.charge_once()
+            return
         if self.supported and s["charge_limit"]:
             self.power.charge_once() if s["charge_once"] else self.power.limit_charge()
             return
@@ -1522,7 +1612,7 @@ class Plugin:
             return "locked"
         if not self.ec_ok:
             return "unavailable"
-        if self._diagnosing():
+        if self._diagnosing() or self.bt.running:
             return "running"
         if self.game["appid"]:
             return "game"
@@ -1595,7 +1685,7 @@ class Plugin:
     @setting
     async def start_fan_test(self):
         """"started", or why not."""
-        why = "unavailable" if not self.ways else "running" if self._diagnosing() else self._test_blocked()
+        why = "unavailable" if not self.ways else "running" if self._diagnosing() or self.bt.running else self._test_blocked()
         if why:
             return why
         testers = [fantest.tester(way, fantest.make(way, self.sys, self._in_use_file(), self._event, self.info["model"]))
@@ -1847,6 +1937,7 @@ class Plugin:
             "now": {**self.sensors, "fan_rpm": self.rpm, "power_mode": self.power.mode()},
             "what this handheld has": await asyncio.to_thread(anyreport.collect, self.sys.read, self.sys.glob),
             "charging": self._charging(), "battery health": self._health(),
+            "battery tests": [", ".join(f"{k} {v}" for k, v in r.items() if k != "at") for r in self.bt.results] or "none",
             "fan": {**self.fan.view(), "choice": self.now.fan(), "stands still": self.fan_stopped,
                     "switch": ec and ec.switch(), "table": ec and ec.table(),
                     "full_speed_override": ec and ec.full_speed(), "chip_temps": ec and ec.chip_temps(),

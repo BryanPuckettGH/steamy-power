@@ -174,6 +174,7 @@ export type State = {
   eased: Preset | null;     // fewer watts while a weak charger is in
   charging: { plugged: boolean; watts: Num; deal: { kind: "pd" | "usb"; watts: Num } | null; why: string | null; needs: number };
   health: { percent: Num; full_wh: Num; new_wh: Num; cycles: Num };
+  battery_test: BatteryTest;
   sensors: {
     cpu_c?: Num;
     gpu_c?: Num;
@@ -231,6 +232,25 @@ export type State = {
 /** For the window about a weak charger. `offer.charges`: the battery should fill with those watts. */
 export type ChargerNotice = State["charging"] & { percent: Num; offer: { name: Preset; watts: number; charges: boolean } | null };
 
+/** One finished battery test, see batterytest.py. `whole`, `lost` and `new_wh` in watt-hours. */
+export type BatteryResult = {
+  at: number; reason: string; start: number; end: number; used: number; seconds: number; watts: number; slept_s: number; wh: number; volts: [Num, Num];
+  fell: [number, number] | null; whole: Num; new_wh: Num; lost: Num; mah: { whole: Num; new: Num; lost: Num }; new_lasts_s: Num;
+  percent: Num; steady: boolean | null; rows?: [seconds: number, percent: number, volts: Num, watts: number][];
+};
+export type BatteryTest = {
+  state: "waiting" | "ready" | "running" | null;
+  full: boolean;
+  blocked: string | null;
+  run: { start: number; end: number; seconds: number; wh: number; left_s: Num; aim_w: number; bright: number;
+    /** What is settled. null: this handheld does not have it. */
+    set: { screen: boolean | null; fan: boolean | null; power: boolean | null; load: boolean };
+  } | null;
+  last: BatteryResult | null;
+  older: BatteryResult[];
+};
+export type Timers = Record<string, number>;
+
 /** Our other apps. */
 export type Other = "glowy" | "remappy";
 
@@ -279,6 +299,10 @@ export const api = {
   saveReport: callable<[], string>("save_report"),
   warningBeat: callable<[number: number, covers: boolean], { percent: Num; plugged: boolean; weak?: boolean; paused: boolean } | null>("warning_beat"),
   warningRead: callable<[number: number], boolean>("warning_read"),
+  prepareBatteryTest: callable<[], string | false>("prepare_battery_test"),
+  startBatteryTest: callable<[], string | false>("start_battery_test"),
+  stopBatteryTest: callable<[], boolean>("stop_battery_test"),
+  batteryTestTimers: callable<[timers: Timers | null, keep: boolean], { awake: boolean; timers: Timers | null }>("battery_test_timers"),
   ease: callable<[], boolean>("ease"),
   stopEasing: callable<[], boolean>("stop_easing"),
   tryWarning: callable<[], boolean>("try_warning"),

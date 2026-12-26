@@ -63,20 +63,20 @@ def test_the_stronger_of_two_ports(tmp_path):
 
 def test_health(tmp_path):
     s = hw.Sys(str(tmp_path), log=print)
-    nothing = {"percent": None, "full_wh": None, "new_wh": None, "cycles": None}
+    nothing = {"percent": None, "full_wh": None, "new_wh": None, "volts": None, "cycles": None}
     assert charging.health(s, BAT) == nothing
     for k, v in (("energy_full", 44_300_000), ("energy_full_design", 49_200_000), ("cycle_count", 212)):
         put(tmp_path, f"{BAT}/{k}", v)
-    assert charging.health(s, BAT) == {"percent": 90, "full_wh": 44.3, "new_wh": 49.2, "cycles": 212}
+    assert charging.health(s, BAT) == {"percent": 90, "full_wh": 44.3, "new_wh": 49.2, "volts": None, "cycles": 212}
     put(tmp_path, f"{BAT}/energy_full", 50_000_000)
     put(tmp_path, f"{BAT}/cycle_count", 0)                 # also written for "does not say"
-    assert charging.health(s, BAT) == {"percent": 100, "full_wh": 50.0, "new_wh": 49.2, "cycles": None}
+    assert charging.health(s, BAT) == {"percent": 100, "full_wh": 50.0, "new_wh": 49.2, "volts": None, "cycles": None}
     put(tmp_path, f"{BAT}/energy_full", 1)
     assert charging.health(s, BAT) == nothing
     deck = f"{SUPPLY}/BAT1"                                # counts in ampere-hours
     for k, v in (("charge_full", 4_680_000), ("charge_full_design", 5_200_000), ("voltage_min_design", 7_700_000)):
         put(tmp_path, f"{deck}/{k}", v)
-    assert charging.health(s, deck) == {"percent": 90, "full_wh": 36.0, "new_wh": 40.0, "cycles": None}
+    assert charging.health(s, deck) == {"percent": 90, "full_wh": 36.0, "new_wh": 40.0, "volts": 7.7, "cycles": None}
 
 
 PD = {"kind": "pd", "watts": 65}

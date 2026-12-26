@@ -5,6 +5,8 @@ import { FaBatteryThreeQuarters, FaChartArea, FaChevronRight, FaFan, FaSlidersH,
 import { version as BUILT } from "../package.json";
 import { openAbout, openWeb, OtherApps } from "./about";
 import { api, type ChargerNotice, type HistoryPoint, type Source, type State } from "./api";
+import { letGo, syncAwake } from "./awake";
+import { closeBattery, testNews } from "./batterypage";
 import { MainChoice, SourceChoice } from "./choices";
 import { CoffeeCard } from "./coffee";
 import { Hero } from "./hero";
@@ -227,6 +229,10 @@ export default definePlugin(() => {
     toaster.toast({ title: T.name, body: T.modes.followed(T.modes.names[c] ?? c), icon });
   });
   const onEmpty = addEventListener<[percent: number | null, number: number]>("battery_empty", openWarning);
+  const onTest = addEventListener<[news: string]>("battery_test", (news) => {
+    testNews(news, (body) => toaster.toast({ title: T.batteryTest.title, body, icon, duration: 15000 })).catch((e) => console.error("Steamy Power: battery test", e));
+  });
+  const awakeTimer = setTimeout(syncAwake, 5000);      // a test may have ended while Steam was closed
   const onSaving = addEventListener<[percent: number]>("saving_started", (percent) => {
     toaster.toast({ title: T.toast.savingTitle(percent), body: T.toast.saving, icon, duration: 10000 });
   });
@@ -289,6 +295,10 @@ export default definePlugin(() => {
       removeEventListener("saving_started", onSaving);
       removeEventListener("battery_empty", onEmpty);
       closeWarning();
+      removeEventListener("battery_test", onTest);
+      clearTimeout(awakeTimer);
+      closeBattery();
+      letGo();
       removeEventListener("fan_stopped_hot", onStopped);
       removeEventListener("fan_runs_again", onRunsAgain);
       removeEventListener("charger_notice", onWeak);
