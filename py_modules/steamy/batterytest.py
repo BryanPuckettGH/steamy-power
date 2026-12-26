@@ -28,7 +28,8 @@ SETTLED_S = 120      # nearly full, and no more goes in for so long: that is ful
 STOP = 5             # percent. The end: enough is left to find a charger
 HOT_C = 88           # no extra work above that
 WAIT_S = 12 * 3600   # a battery does not stay without its charge limit for longer
-SAVE_S, ROW_S = 20, 60
+SAVE_S, ROW_S = 10, 60
+OFF_S = 120          # after the end, before it switches off: time for somebody to say no
 LONGEST_S = 5        # between two looks. More than that: it slept, or stood still
 LEAST = 60           # percent used, for a word about the whole battery
 FELL, FELL_S = 5, 60      # percent within seconds. A good battery needs many minutes for that
@@ -115,6 +116,7 @@ class BatteryTest:
 
     def __init__(self, sys_, folder, log=None, load=None):
         self.s, self.log = sys_, log or (lambda msg: None)
+        self._lock = threading.RLock()      # it is saved in a thread, and can end meanwhile
         self.path = os.path.join(folder, "battery-test.json")
         self.results_path = os.path.join(folder, "battery-tests.json")
         self.load, self.screen = load or Load(), Screen(sys_)
@@ -137,7 +139,8 @@ class BatteryTest:
             return None
 
     def _write(self, path, data):
-        """Down to the disk itself: the power can be gone a second later."""
+        """Down to the disk itself: the power can be gone a second later. The old file stays whole
+        until the new one is."""
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path + ".tmp", "w") as f:
@@ -145,12 +148,21 @@ class BatteryTest:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(path + ".tmp", path)
+            folder = os.open(os.path.dirname(path), os.O_RDONLY)      # the new name counts only once this is down too
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
             return True
         except OSError as e:
             self.log(f"could not save the battery test: {e}")
             return False
 
     def save(self):
+        with self._lock:
+            return self._save()
+
+    def _save(self):
         run = self.run
         if run is None and self.timers is None:
             try:
@@ -294,16 +306,28 @@ class BatteryTest:
         return reason
 
     def _close(self, reason):
-        r = result(self.run, reason)
-        if r["used"] > 0 and r["seconds"] >= 60:
-            self.results = (self.results + [r])[-KEEP:]
+        with self._lock:
+            r = result(self.run, reason)
+            # Somebody who was not there gets to see it later.
+            r["seen"] = reason not in ("finished", "died") and r["whole"] is None
+            if r["used"] > 0 and r["seconds"] >= 60:
+                self.results = (self.results + [r])[-KEEP:]
+                self._write(self.results_path, self.results)
+            self.run = None
+            self._save()
+
+    @property
+    def unseen(self):
+        return bool(self.results) and self.results[-1].get("seen") is False
+
+    def seen(self):
+        if self.unseen:
+            self.results[-1]["seen"] = True
             self._write(self.results_path, self.results)
-        self.run = None
-        self.save()
 
     def view(self):
         run = self.run
-        return {"state": self.state, "full": self.full, "last": self.results[-1] if self.results else None,
+        return {"state": self.state, "full": self.full, "unseen": self.unseen, "last": self.results[-1] if self.results else None,
                 "older": [{k: v for k, v in r.items() if k != "rows"} for r in self.results[-4:-1]][::-1],
                 "run": run and self.running and {
                     "start": run["start"], "end": run["end"], "seconds": round(run["seconds"]), "wh": round(run["wh"], 1),

@@ -6,7 +6,7 @@ import { version as BUILT } from "../package.json";
 import { openAbout, openWeb, OtherApps } from "./about";
 import { api, type ChargerNotice, type HistoryPoint, type Source, type State } from "./api";
 import { letGo, syncAwake } from "./awake";
-import { closeBattery, testNews } from "./batterypage";
+import { closeBattery, openBattery, testNews } from "./batterypage";
 import { MainChoice, SourceChoice } from "./choices";
 import { closeCooling, coolingNews } from "./coolingtest";
 import { CoffeeCard } from "./coffee";
@@ -36,7 +36,7 @@ function Content() {
   const view = useRef<Source | null>(null);   // null: the choices in use, also when the charger goes in or out
   const situation = useSituation();
   // One window at a time, and none for somebody who can't use it because of Kid Mode.
-  const update = useUpdate(!!state && !state.welcome && !greeted && !state.kid.locked && !isOldPage(state.version) && situation === "one");
+  const update = useUpdate(!!state && !state.welcome && !greeted && !state.kid.locked && !state.battery_test.unseen && !isOldPage(state.version) && situation === "one");
   const refresh = useCallback(async () => {
     try {
       const asked = view.current;
@@ -55,6 +55,11 @@ function Content() {
     greeted = true;
     openWelcome(state, refresh);
   }, [greet]);
+  // A battery test that ended with nobody there.
+  const found = !!state && !state.welcome && !isOldPage(state.version) && state.battery_test.unseen && state.battery_test.off_s == null;
+  useEffect(() => {
+    if (found && state) openBattery(state, "test");
+  }, [found]);
   useEffect(() => {
     void refresh();
     const timer = setInterval(refresh, 1000);

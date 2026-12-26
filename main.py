@@ -155,6 +155,7 @@ class Plugin:
         self.losing = False           # on the charger, and the battery goes down. No reason to feel safe
         self.eased = None             # fewer watts while a weak charger is in: the name of the choice
         self._test_saved = -1e9
+        self._off_at = None           # after a battery test with nobody there: when it switches off
         self._drains_since = None     # plugged in, and it goes down without a break
         self.weak_charger = False     # plugged in, and the battery still goes down
         self._once_plugged = False    # "charge to 100% once" has had a charger
@@ -512,6 +513,7 @@ class Plugin:
                 await self._watch_charger(s)
                 await self._watch_weak(now, s)
                 await self._watch_test(now, s)
+                await self._watch_off(now, s)
                 await self._watch_cooling(now, s)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
@@ -685,7 +687,7 @@ class Plugin:
     async def _watch_low_battery(self, now, plugged, percent):
         """The window in the middle of the screen, see lowbattery.py."""
         s = self.settings
-        news = self.low.look(now, s["battery_warning"] and not self.bt.running, s["battery_warning_level"], percent, plugged)
+        news = self.low.look(now, s["battery_warning"] and not self.bt.running and self._off_at is None, s["battery_warning_level"], percent, plugged)
         if news == "ask":
             self._event("battery_warning", battery=percent)
             await decky.emit("battery_empty", percent, self.low.number)
@@ -822,11 +824,34 @@ class Plugin:
         self._event("battery_test", now=news, **{k: v for k, v in last.items() if k not in ("rows", "at", "reason")})
         if news == "running":
             self.eased = None
+        if news == "finished":        # the only way to get here with an almost empty battery
+            self._off_at = time.monotonic() + batterytest.OFF_S
         if news != "full":
             # Not awaited: handing back the power is slow, and this can be the fan loop.
             self.tasks.append(asyncio.get_running_loop().create_task(self._hand_over(before)))
             self.tasks.append(asyncio.get_running_loop().create_task(asyncio.to_thread(self._hold_charge)))
         await decky.emit("battery_test", news)
+
+    async def _watch_off(self, now, s):
+        """The test is over and saved. With nobody there the battery would run dead, so it switches off."""
+        if self._off_at is None:
+            return
+        if s["ac_online"] or self.game["appid"]:
+            self._off_at = None
+        elif now >= self._off_at:
+            self._event("switches_off", battery=s["battery_pct"])
+            how = await asyncio.to_thread(system.switch_off)
+            self._event("switched_off", how=how or "refused")
+            self._off_at = None
+
+    async def keep_on(self):
+        """Somebody is there."""
+        self._off_at = None
+        return True
+
+    async def battery_test_seen(self):
+        await asyncio.to_thread(self.bt.seen)
+        return True
 
     async def _end_test(self, why):
         before = self.now
@@ -846,6 +871,7 @@ class Plugin:
         why = self._test_stops()
         if why:
             return why
+        self._off_at = None
         self.bt.begin(boottime())
         self._event("battery_test", now="waiting", battery=self.sensors["battery_pct"])
         await asyncio.to_thread(self._hold_charge)
@@ -865,7 +891,8 @@ class Plugin:
             view["run"]["set"].update(
                 fan=None if fan in ("gave_up", "write_failed") else fan not in ("off", "settling", "recovering"),
                 power=self.power_status == "ok" and not self._force if can["power"] else None)
-        return {**view, "blocked": self._test_stops()}
+        return {**view, "blocked": self._test_stops(),
+                "off_s": None if self._off_at is None else max(0, round(self._off_at - time.monotonic()))}
 
     async def stop_battery_test(self):
         """Also with Kid Mode: pulling in the charger ends it too."""
@@ -921,6 +948,7 @@ class Plugin:
         if not all(coolingtest.ready(self.sensors, self.game["appid"]).values()):
             return "not_ready"
         before, self._needed_custom = self.now, self.settings["fan_needs_custom"]
+        self._off_at = None
         self.ct.begin(time.monotonic())
         self._event("cooling_test", now="started")
         await decky.emit("cooling_test", "started")
@@ -1332,7 +1360,7 @@ class Plugin:
     async def _woke_up(self, now):
         if self.woke_at is not None and now - self.woke_at < 5:
             return   # Steam and our own clock both noticed the same wake-up
-        self.woke_at = now
+        self.woke_at, self._off_at = now, None
         await self._end_cooling("slept")
         self.low.woke()
         if self.fan_test and self.fan_test.running:
