@@ -1,5 +1,17 @@
 [
   {
+    "version": "3.2.0",
+    "date": "2026-12-26",
+    "changes": [
+      "Happy holidays, everyone! My kids' handhelds kept dying because they never noticed the little battery pop-up in the corner. So now there's a big one.",
+      "At 5%, a warning in the middle of the screen tells you to save and find a charger, and your game is paused until you press the button. You can change or turn it off under Battery and alerts, and see there what it looks like.",
+      "If your charger is too weak to keep up with your game, the app tells you sooner and in plainer words.",
+      "Have Glowy Lights too? Update both, and your controller lights flash red with the warning. On the original Legion Go the power button turns red as well.",
+      "Based on feedback, AI will continue to be used at a bare minimum, and since my time is limited, I'm focusing on the devices people use the most. To help with that, once per installation, your device model will be sent to GitHub so I can optimize compatibility for those devices. Only the device model is sent and nothing else, so no name, no account, and no serial number.",
+      "Thank you for trying out my app, I really appreciate it. Want a feature? My email is in About: bryan@southflmedia.com. I'll be more than happy to look into it."
+    ]
+  },
+  {
     "version": "3.1.0",
     "date": "2026-12-22",
     "changes": [

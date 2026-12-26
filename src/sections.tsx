@@ -8,6 +8,7 @@ import { FanTestButton } from "./fantest";
 import { KidGroup } from "./kid";
 import { openTell } from "./newcomer";
 import { HandheldGroup } from "./pick";
+import { canCover } from "./lowbattery";
 import { AdvancedPower, HeatGroup } from "./power";
 import {
   batteryFlow, biosNote, diagnosisLines, diagnosisVerdict, list, me, modeChanged, modeNow, num, pair, powerLights, progress, railNames, recorded, sourceName, timeLeft,
@@ -37,6 +38,20 @@ export function BatterySection({ state, act }: { state: State; act: Act }) {
           )}
         </div>
       </Row>
+      <Toggle label={B.empty} help={B.emptyHelp} on={s.battery_warning} set={(v) => act(api.setSetting("battery_warning", v, state.source.shown))} />
+      {s.battery_warning && (
+        <>
+          <Slide label={B.emptyAt} value={s.battery_warning_level} min={3} max={15} save={(v) => act(api.setSetting("battery_warning_level", v, state.source.shown))} />
+          {canCover && (
+            <Toggle label={B.pause} help={B.pauseHelp} on={s.battery_warning_pause} set={(v) => act(api.setSetting("battery_warning_pause", v, state.source.shown))} />
+          )}
+          <Row>
+            <ButtonItem layout="below" description={state.others.glowy ? B.tryHelpGlowy : B.tryHelp} onClick={() => act(api.tryWarning())}>
+              {B.try}
+            </ButtonItem>
+          </Row>
+        </>
+      )}
       {state.battery.weak_charger && <Note warn>{B.weak}</Note>}
       {power.charge_supported && state.supported && (
         <Toggle

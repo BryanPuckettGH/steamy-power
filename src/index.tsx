@@ -11,6 +11,7 @@ import { Hero } from "./hero";
 import { KidBanner, openKid } from "./kid";
 import { SteamyLogo } from "./logo";
 import { Newcomer } from "./newcomer";
+import { closeWarning, openWarning } from "./lowbattery";
 import { engineChanged } from "./power";
 import { oneName, running, useSituation } from "./rename";
 import { AdvancedSection, BatterySection, HelpSection, HistorySection } from "./sections";
@@ -222,6 +223,7 @@ export default definePlugin(() => {
   const onFollowed = addEventListener<[choice: string]>("mode_followed", (c) => {
     toaster.toast({ title: T.name, body: T.modes.followed(T.modes.names[c] ?? c), icon });
   });
+  const onEmpty = addEventListener<[percent: number | null, number: number]>("battery_empty", openWarning);
   const onSaving = addEventListener<[percent: number]>("saving_started", (percent) => {
     toaster.toast({ title: T.toast.savingTitle(percent), body: T.toast.saving, icon, duration: 10000 });
   });
@@ -282,6 +284,8 @@ export default definePlugin(() => {
       removeEventListener("fan_test_done", onFanTest);
       removeEventListener("mode_followed", onFollowed);
       removeEventListener("saving_started", onSaving);
+      removeEventListener("battery_empty", onEmpty);
+      closeWarning();
       removeEventListener("fan_stopped_hot", onStopped);
       removeEventListener("fan_runs_again", onRunsAgain);
       removeEventListener("weak_charger", onWeak);

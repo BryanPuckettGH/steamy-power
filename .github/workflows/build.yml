@@ -48,3 +48,13 @@ jobs:
           if gh release view "v$version" > /dev/null 2>&1; then echo "$version is already out."; exit 0; fi
           jq -r --arg v "$version" '.[] | select(.version == $v) | .changes[] | "- " + .' changes.json > notes.md
           gh release create "v$version" download/SteamyPower.zip --target "$GITHUB_SHA" --title "Steamy Power $version" --notes-file notes.md --latest
+      # The files that count the handhelds, see counter.py. Those that are there are never replaced.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view handheld-count > /dev/null 2>&1 || gh release create handheld-count --target "$GITHUB_SHA" --prerelease --latest=false --title "Which handhelds use this app" --notes "Not a version of the app. The app fetches one of these files once per installation, the one named after the handheld, and GitHub counts how often. Only the device model is sent and nothing else, so no name, no account, and no serial number."
+          python3 scripts/count-files.py count-files
+          there="$(gh release view handheld-count --json assets --jq '.assets[].name')"
+          for file in count-files/*.txt; do
+            grep -qxF "$(basename "$file")" <<< "$there" || gh release upload handheld-count "$file"
+          done

@@ -25,12 +25,16 @@ DEFAULTS = {
     "switch_level": 50,
     "save_game": False,         # the lowest of everything when the battery is almost empty
     "save_game_level": 10,
+    "battery_warning": True,    # the window in the middle of the screen, see lowbattery.py
+    "battery_warning_level": 5,
+    "battery_warning_pause": True,
     "save_dim": False,
     "save_wifi": False,
     "save_bluetooth": False,
     "works": None,              # the owner's answer on a handheld nobody tried before
     "handheld": None,           # which one these choices were made on, see _known_handheld
     "fan_proof": None,          # what the fan test found out here, see fantest.py
+    "counted": False,           # see counter.py
     "welcomed": None,           # the handheld on which somebody has seen the welcome window
     # Choices per situation. None: nothing was ever changed there, so "battery" and
     # "charger" follow each other.
@@ -38,7 +42,8 @@ DEFAULTS = {
 }
 BOOLS = {k for k, v in DEFAULTS.items() if isinstance(v, bool)}
 RANGES = {"heat_cap_temp": (75, 90), "heat_cap_minutes": (3, 15), "alert_temp": (70, 95),
-          "switch_level": (20, 80), "save_game_level": (5, 20)}
+          "switch_level": (20, 80), "save_game_level": (5, 20),
+          "battery_warning_level": (3, 15)}
 SET_NAMES = tuple(k for k in EMPTY if k not in ("preset", "steps", "power", "profiles"))
 PROFILE_KEYS = ("tdp", "gpuMode", "minGpuFrequency", "maxGpuFrequency", "cpuMode",
                 "cpuBoost", "powerGovernor", "epp")

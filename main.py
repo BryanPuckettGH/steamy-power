@@ -17,7 +17,7 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, devices, fantest, goodbye, handhelds, hw, rename, settings as cfg, system, update
+from steamy import anyreport, counter, devices, fantest, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, system, update
 from steamy.backups import Backups
 from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, situation
 from steamy.curvefan import SLOWEST, CurveFan
@@ -42,6 +42,7 @@ MAX_LOOP_ERRORS = 5
 QUIET_RPM = 4500
 WAKE_LOG_S = 180      # how long the fan is followed closely after waking up
 UPDATE_EVERY_S = 6 * 3600
+COUNT_FIRST_S, COUNT_AGAIN_S = 60, 3600       # when the model is counted, and how often that is tried without internet
 SETTLED_S = 60        # after a start or a wake-up SteamOS still sets modes by itself
 GAME_SETTLED_S = 15   # the same after a game starts or stops, or the charger changes
 SWITCH_S = 3          # a plug that wiggles does not switch back and forth
@@ -53,6 +54,7 @@ LIMIT_LOST = 3        # percent above the charge limit and still charging: it is
 LIMIT_LOST_S, LIMIT_AGAIN_S = 180, 600      # for this long, and so long between two attempts
 FULL_ENOUGH = 15      # percent below full. Up there a Deck lets its battery sink on the charger, on purpose
 WEAK_POINTS = 3       # a Legion Go loses a point or two on the charger and gets them back. This is more
+WEAK_S = 180          # or it goes down all this time without a break, and has lost at least one
 STOPPED_HOT_C = 80    # a standing fan is fine on a cool device, never at this temperature
 LOUDER_RPM = 800      # this much can be heard
 OVER_S = 45           # this long clearly above the limit is no short burst any more
@@ -139,6 +141,7 @@ class Plugin:
         self.auto_quieter = False     # than the speeds somebody chose
         self._flow = deque(maxlen=DRAW_S)      # watts out of (below 0) or into the battery, one per second
         self._most_plugged = None     # the highest battery level since the charger went in
+        self._drains_since = None     # plugged in, and it goes down without a break
         self.weak_charger = False     # plugged in, and the battery still goes down
         self._once_plugged = False    # "charge to 100% once" has had a charger
         self._once_out = None         # and since when it has none any more
@@ -170,6 +173,11 @@ class Plugin:
         self.updating_at = None
         self.backups = Backups(NAME, self.info["model"], decky.DECKY_USER_HOME, old=OLD_NAME)
         self._known_handheld()
+        self.low = lowbattery.LowBattery()
+        self.low_lock = asyncio.Lock()
+        self.freezer = lowbattery.Freezer(self.sys, os.path.join(RUNTIME, "paused-game.json"), decky.logger.error)
+        self.button = lowbattery.RedButton(self.sys, os.path.join(RUNTIME, "power-light.json"), self.power, decky.logger.error)
+        await self._warning_over()      # what a crash may have left behind
         self.saver = Saver(self.sys, os.path.join(RUNTIME, "battery-saver.json"), decky.logger.error)
         self.sensors, self.history = {}, deque(maxlen=300)
         self.rpm = None
@@ -206,6 +214,7 @@ class Plugin:
         self._ac = None
         self._switch_since = None
         self._hot_since, self._last_alert = None, -1e9
+        self._count_at, self.counting = time.monotonic() + COUNT_FIRST_S, None
         self._event("started", version=getattr(decky, "DECKY_PLUGIN_VERSION", "?"), uptime=round(boottime()),
                     mode=self.power.mode(), awake=self.ec.system_state() if self.ec_ok else None, **self.info)
         if self.fan_ok:
@@ -283,6 +292,7 @@ class Plugin:
         await asyncio.sleep(0.05)     # Decky's word that this is an uninstall may still be on its way
         if not hasattr(self, "power"):
             return
+        await self._warning_over()        # before anything else: a game must never stay frozen
         await self._stop_diagnosis()
         if self.fan_ok:
             self.fan.release()
@@ -468,6 +478,7 @@ class Plugin:
                 self._keep_override_off(now, temp)
                 self._note_mode(now)
                 await self._watch_battery(now, s["ac_online"], s["battery_pct"])
+                await self._watch_low_battery(now, s["ac_online"], s["battery_pct"])
                 await self._watch_charger(s)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
@@ -475,7 +486,7 @@ class Plugin:
                 self._watch_wake(now, temp)
                 await self._watch_slow(now, s)
                 await self._watch_stopped(now, temp)
-                if self.fan_ok and not self._diagnosing():
+                if self.fan_ok and not self._diagnosing() and not self.button.on:
                     gave_up, driving = self.fan.gave_up, self.fan.driving
                     if self.fan.whole_curve and self._mode_writes != self.power.mode_writes:
                         self._mode_writes = self.power.mode_writes
@@ -638,6 +649,70 @@ class Plugin:
         self._switch_since = None
         self._switch(source, saving, percent)
 
+    async def _watch_low_battery(self, now, plugged, percent):
+        """The window in the middle of the screen, see lowbattery.py."""
+        s = self.settings
+        news = self.low.look(now, s["battery_warning"], s["battery_warning_level"], percent, plugged)
+        if news == "ask":
+            self._event("battery_warning", battery=percent)
+            await decky.emit("battery_empty", percent, self.low.number)
+        elif news == "lost":
+            self._event("battery_warning_lost")
+            async with self.low_lock:
+                await self._warning_over()
+        elif self.low.state == "open":
+            lowbattery.shine(self.sys, None if plugged and not self.low.trial else boottime() + lowbattery.SHINE_S)
+
+    async def _warning_over(self):
+        """The game goes on, and all lights are what they were."""
+        lowbattery.shine(self.sys, None)
+        await asyncio.to_thread(self.freezer.release)
+        if self.button.on:
+            ok = await asyncio.to_thread(self.button.back)
+            self._event("power_light", red=False, ok=ok)
+            if hasattr(self, "_force"):
+                self.fan.reset(time.monotonic())
+                self._force = True
+
+    async def _warning_begins(self, covers):
+        held = covers and self.settings["battery_warning_pause"] and await asyncio.to_thread(self.freezer.hold)
+        lowbattery.shine(self.sys, boottime() + lowbattery.SHINE_S)
+        # Performance mode takes more power, so not while a game goes on. Only where it was tried by us.
+        red = self.device["id"] == "go1" and not self._diagnosing() and (held or not self.game["appid"])
+        if red and self.fan_ok:
+            self.fan.release()          # our speeds may count in Custom mode only
+        if red and not await asyncio.to_thread(self.button.light):
+            red = False
+            self._force = True
+        self._event("battery_warning_open", paused=held, red=red)
+
+    async def warning_beat(self, number: int, covers: bool = True):
+        """The window is open. `covers`: it lies on top of the game, so the game may stand still."""
+        async with self.low_lock:
+            how = self.low.beat(time.monotonic(), number)
+            if how == "new":
+                await self._warning_begins(covers)
+        s = self.sensors
+        return how and {"percent": s.get("battery_pct"), "plugged": bool(s.get("ac_online")), "paused": bool(self.freezer.held)}
+
+    async def warning_read(self, number: int):
+        """Somebody pressed the button in it. Works with Kid Mode too: it is meant for the kids."""
+        async with self.low_lock:
+            if not self.low.read(number):
+                return False
+            await self._warning_over()
+        self._event("battery_warning_read")
+        return True
+
+    @setting
+    async def try_warning(self):
+        """Everything as it will be, at any battery level."""
+        if self.low.state in ("due", "open"):
+            return False
+        self.low.try_out(time.monotonic())
+        await decky.emit("battery_empty", self.sensors.get("battery_pct"), self.low.number)
+        return True
+
     async def _watch_charger(self, s):
         """How fast the battery empties, and whether the charger gives enough."""
         flow, percent = s["battery_w"], s["battery_pct"]
@@ -646,13 +721,16 @@ class Plugin:
         if flow is not None:
             self._flow.append(flow)
         if not s["ac_online"] or percent is None:
-            self._most_plugged, self.weak_charger = None, False
+            self._most_plugged, self.weak_charger, self._drains_since = None, False, None
             return
         average = self._average_flow()
         if average is not None and average >= 0:      # it charges, so start counting again
             self._most_plugged, self.weak_charger = percent, False
         self._most_plugged = max(self._most_plugged or 0, percent)
-        if (not self.weak_charger and percent <= self._most_plugged - WEAK_POINTS
+        now, lost = time.monotonic(), self._most_plugged - percent
+        self._drains_since = (self._drains_since or now) if average is not None and average < -2 else None
+        for_long = self._drains_since is not None and now - self._drains_since >= WEAK_S
+        if (not self.weak_charger and (lost >= WEAK_POINTS or lost >= 1 and for_long)
                 and average is not None and average < -2 and percent < self.power.charge_stops_at() - FULL_ENOUGH):
             self.weak_charger = True
             self._event("weak_charger", battery=percent, watts=average)
@@ -866,6 +944,9 @@ class Plugin:
                 if asleep - self._asleep > 3:
                     await self._woke_up(now)
                 self._asleep = asleep
+                if now >= self._count_at:
+                    self._count_at = now + COUNT_AGAIN_S
+                    self.counting = asyncio.get_running_loop().create_task(self._count())      # not awaited: the internet can be slow
                 if not self.supported or self._diagnosing():
                     continue
                 if self.source is None:
@@ -875,7 +956,7 @@ class Plugin:
                 if now - last_charge >= 60:
                     last_charge = now
                     await asyncio.to_thread(self._hold_charge)
-                if now < self._calm_at:
+                if now < self._calm_at or self.button.on:
                     continue
                 await self._put_back()
                 if not any(self._enabled(p) for p in PARTS):
@@ -984,6 +1065,7 @@ class Plugin:
         if self.woke_at is not None and now - self.woke_at < 5:
             return   # Steam and our own clock both noticed the same wake-up
         self.woke_at = now
+        self.low.woke()
         if self.fan_test and self.fan_test.running:
             self.fan_test.stop = "sleep"      # it puts the fan back first
         else:
@@ -1561,7 +1643,7 @@ class Plugin:
         await self._stop_diagnosis()
         before = self.now
         # Whether the fan needs Custom mode was found out on the other device, if it was another one.
-        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof")}
+        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted")}
         self.settings = {**cfg.clean(found), "fan_needs_custom": bool(own["fan_proof"] and own["fan_proof"]["custom"]),
                          "charge_once": False, **own}
         self.saving_stopped = False
@@ -1594,6 +1676,13 @@ class Plugin:
         available = update.newer(latest, version)
         changes = await asyncio.to_thread(update.changes, version, latest) if now and available else []
         return {"latest": latest, "available": available, "error": error, "changes": changes}
+
+    async def _count(self):
+        """Tells how many handhelds of each model have this app, see counter.py. Once, ever."""
+        if self.settings["counted"] or not await asyncio.to_thread(counter.count, self.device["id"]):
+            return
+        self.settings["counted"] = True
+        self._save()
 
     def _look_for_new_apps(self):
         """Offers one of our apps as soon as its first real version is on GitHub."""

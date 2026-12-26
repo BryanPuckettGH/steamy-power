@@ -4,7 +4,7 @@ import asyncio
 import time
 import types
 
-from fakes import FakeEC, legion_go
+from fakes import FakeEC, legion_go, put
 from handheld_sim import Kernel
 
 import main
@@ -43,6 +43,11 @@ class World:
         monkeypatch.setattr(main.decky, "DECKY_USER_HOME", str(tmp_path))
         monkeypatch.setattr(main.system, "journal", lambda: ["a line"])
         monkeypatch.setattr(main.Plugin, "_shutting_down", staticmethod(lambda: False))
+        self.counted = []     # the models that were counted, see counter.py
+        monkeypatch.setattr(main.counter, "count", lambda model: self.counted.append(model) or True)
+        (self.root / "run").mkdir(exist_ok=True)
+        self.signals = []
+        monkeypatch.setattr(main.lowbattery.Freezer.__init__, "__defaults__", (None, self.signal))
         self.waiting = []
 
         async def sleep(seconds):
@@ -51,9 +56,30 @@ class World:
             fut = asyncio.get_running_loop().create_future()
             self.waiting.append(fut)
             await fut
-        fake = type("A", (), {k: getattr(asyncio, k) for k in ("CancelledError", "get_running_loop", "to_thread", "gather")})
+        fake = type("A", (), {k: getattr(asyncio, k) for k in ("CancelledError", "get_running_loop", "to_thread", "gather", "Lock")})
         fake.sleep = staticmethod(sleep)
         monkeypatch.setattr(main, "asyncio", fake)
+
+    def signal(self, pid, what):
+        """What the kernel does with the pretend processes of `game`."""
+        self.signals.append((pid, what.name))
+        path = f"/proc/{pid}/stat"
+        before, _, rest = self.sys.read(path).rpartition(") ")
+        put(self.root, path, f"{before}) {'T' if what.name == 'SIGSTOP' else 'S'}{rest[1:]}")
+
+    def process(self, pid, parent, name, *words, state="S", born=None):
+        put(self.root, f"/proc/{pid}/comm", name)
+        put(self.root, f"/proc/{pid}/cmdline", "\0".join(words or (name,)))
+        put(self.root, f"/proc/{pid}/stat", f"{pid} ({name}) {state} {parent} " + "0 " * 17 + f"{born or pid * 10} 0 0")
+
+    def game(self, state="S"):
+        """A running game: 100 is Steam's starter, 101 to 103 belong to the game."""
+        self.process(10, 1, "gamescope-wl")
+        self.process(50, 1, "steam")
+        self.process(100, 50, "reaper", "/home/deck/ubuntu12_32/reaper", "SteamLaunch", "AppId=570", "--", "game")
+        self.process(101, 100, "pv) bwrap", state=state)
+        self.process(102, 101, "wineserver", state=state)
+        self.process(103, 101, "Game.exe", state=state)
 
     def loops(self):
         return 3 if self.plugin._diagnosing() else 2

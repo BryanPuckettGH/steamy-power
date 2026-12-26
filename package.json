@@ -1,6 +1,6 @@
 {
   "name": "steamy-power",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Fan and power for handhelds on SteamOS, in plain words. A Decky Loader plugin made on the Lenovo Legion Go.",
   "repository": "https://github.com/BryanPuckettGH/steamy-power",
   "type": "module",

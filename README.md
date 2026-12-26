@@ -50,7 +50,7 @@ curl -fL https://raw.githubusercontent.com/BryanPuckettGH/steamy-power/main/inst
 2. In Game Mode open Decky, go to its settings, General, and turn on Developer mode.
 3. In the new Developer tab choose **Install Plugin from ZIP File** and pick the file.
 
-Everything is off at first, and nothing on the device has changed yet.
+Everything is off at first, and nothing on the device has changed yet. Only the [warning for an almost empty battery](#a-warning-you-cannot-miss) is on.
 
 **Updates** come from inside the app. When you open the app and there is a new version, a window shows what changed: update now, wait until tomorrow, or skip that version. Nothing is installed without a press, and your settings are kept.
 
@@ -79,6 +79,18 @@ On the original Legion Go it looks like this. Other handhelds have [their own nu
 
 Low watts on the go, full power at the desk. The app switches by itself when you plug in, or at a battery level you choose, or never.
 
+### A warning you cannot miss
+
+Steam's own message for a low battery is small and gone after a moment. At 5% this app puts a big one in the middle of the screen: save your game and find a charger. It turns green when the charger is in, and stays until someone presses the button.
+
+- **Your game is paused** while the warning is there, and goes on afterwards. An online game may lose its connection, so you can turn the pause off.
+- **The lights join in.** With [Glowy Lights](https://github.com/BryanPuckettGH/glowy-lights) the controller lights flash red. On the original Legion Go the power button turns red too, which it can only do while a game is paused or none is running.
+- **Change it** under Battery and alerts: another percentage, no pause, or no warning at all. **Show me the warning** lets you see it right away.
+
+Pausing has not been tried on a real handheld yet.
+
+### Help me save my game
+
 **Help me save my game** is there for an almost empty battery: everything goes to low, with a message on screen. If you like, it also dims the screen and turns off Wi-Fi and Bluetooth. All of it goes back when the charger is in.
 
 <img src="docs/images/switch.png" width="560" alt="The window that decides when settings change">
@@ -103,12 +115,17 @@ It takes 1 or 2 minutes. No test, no change: until it has passed, the fan stays 
 
 - **Temperatures, fan speed and watts** in one look, with a history for this session.
 - **Graphics and processor**, for those who want them, under Advanced.
-- **Battery:** how long it still lasts with what you picked, a message when the charger is too weak for it, and a charge limit that you can lift for one full charge.
+- **Battery:** how long it still lasts with what you picked, a message when the charger is too weak to keep up with your game, and a charge limit that you can lift for one full charge.
 - **Heat:** a warning when it gets hot, and lower watts when it stays hot.
 - **Six languages:** English, Spanish, German, French, Portuguese and Chinese. The app follows the language of Steam. A computer translated them, so [corrections are welcome](https://github.com/BryanPuckettGH/steamy-power/issues/new/choose).
 - **Kid Mode:** a four digit PIN in front of every setting. It cannot stop someone from removing the app or using Desktop Mode. Forgot the PIN? Uninstall the app in Decky's settings and install it again.
 - **Save and restore settings** as named files on the desktop, an SD card or a USB drive.
 - **Made to go together:** [Glowy Lights](https://github.com/BryanPuckettGH/glowy-lights) for stick lights and startup movies, and [Remappy Buttons](https://github.com/BryanPuckettGH/remappy-buttons) for back buttons, vibration and the touchpad. The apps can install and open each other, and one PIN covers all of them.
+
+## Privacy
+
+- **One thing is sent, once per installation:** the model of your handheld, for example "Legion Go". That shows which handhelds to work on first. The app fetches a tiny file from GitHub that is named after the model, and GitHub counts how often. Updates are not counted. No name, no account and no serial number is sent. The code is in [counter.py](py_modules/steamy/counter.py).
+- **Reports** hold no names, games or serial numbers, and are only sent when you do it.
 
 ## Fan too loud?
 
@@ -144,7 +161,7 @@ This check is for the original Legion Go (83E1) only. A small recorder also runs
 - The hot steps never go below the maker's own minimums. Any unexpected error hands the fan back.
 - It checks the real fan speed after every request. If the fan ignores it three times, the maker's own control gets the fan back and you are told what to do next.
 - Turning it off, disabling it or uninstalling it puts back what was there before. A crash is cleaned up at the next start.
-- It asks GitHub for the newest version number when you open it, at most every 6 hours. Nothing about you or the device is sent.
+- It asks GitHub for the newest version number when you open it, at most every 6 hours. That question holds nothing about you or the device. The model is counted [once](#privacy).
 
 Use it at your own risk. It is not made by or connected with Lenovo, ASUS, Valve, MSI or any other maker.
 
@@ -157,7 +174,7 @@ pnpm run typecheck
 pnpm run package   # the two zips in download/
 ```
 
-`download/SteamyPower.zip` is built by hand with the last command and committed, and so is `download/SteamyLegion.zip`: the same app under its old name, because copies installed under it accept nothing else (`rename.py` says why). Raise the version in `package.json` with each new one, and say what changed in `changes.json`, in plain words: once it is on `main`, every installed copy offers it as an update. GitHub runs the tests on every push, and one of them fails if the zips were not rebuilt. When they pass, GitHub also puts the zip out as a release. The install command and the download link take that one, because GitHub counts its downloads; the app itself reports nothing.
+`download/SteamyPower.zip` is built by hand with the last command and committed, and so is `download/SteamyLegion.zip`: the same app under its old name, because copies installed under it accept nothing else (`rename.py` says why). Raise the version in `package.json` with each new one, and say what changed in `changes.json`, in plain words: once it is on `main`, every installed copy offers it as an update. GitHub runs the tests on every push, and one of them fails if the zips were not rebuilt. When they pass, GitHub also puts the zip out as a release. The install command and the download link take that one, because GitHub counts its downloads; the app itself only counts its model once (`counter.py`), with files in a release of its own, `handheld-count`. Never delete that release or replace its files: the count would start from 0 again.
 
 | File | Holds |
 |---|---|

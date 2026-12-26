@@ -79,6 +79,10 @@ function AboutModal({ state, closeModal, close }: { state: State; closeModal?: (
         </div>
         <div className="sl-metric-label">{A.sister}</div>
         <OtherApps state={state} before={leave} />
+        <div className="sl-note" style={{ margin: "10px 0" }}>
+          <div>{A.contact} <b style={{ color: "#fff" }}>{T.credit.mail}</b></div>
+          <div style={{ marginTop: 8 }}>{A.count}</div>
+        </div>
         <CoffeeCard wide before={leave} />
         <Focusable className="sl-credit sl-credit-card" onActivate={visit} onClick={visit}>
           <FaGithub size={22} />
