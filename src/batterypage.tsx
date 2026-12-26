@@ -82,7 +82,8 @@ function BatteryWindow({ first, start, closeModal, close }: { first: State; star
     };
   }, []);
   const t = state.battery_test;
-  const shown = view === "overview" ? view : t.state === "ready" || t.state === "running" ? "progress" : view === "test" && t.last && !t.state ? "result" : "checks";
+  const counting = t.off_s != null && !!t.last;
+  const shown = counting ? "result" : view === "overview" ? view : t.state === "ready" || t.state === "running" ? "progress" : view === "test" && t.last && !t.state ? "result" : "checks";
   const ask = async (call: () => Promise<string | false>) => {
     const answer = await call().catch(() => "error");
     if (alive.current) setNote(answer === "started" ? null : (X.blocked[answer === false ? "locked" : answer] ?? T.fanTest.notStarted));
@@ -102,6 +103,14 @@ function BatteryWindow({ first, start, closeModal, close }: { first: State; star
     void api.stopBatteryTest().then(look, () => undefined);
   };
   const leave = closeModal ?? close;
+  const keepOn = () => {
+    setView("test");
+    void api.keepOn().then(look, () => undefined);
+  };
+  const seen = shown === "result" && !counting && t.unseen;
+  useEffect(() => {
+    if (seen) void api.batteryTestSeen().catch(() => undefined);
+  }, [seen]);
   const back = () => {
     setNote(null);
     setView("overview");
@@ -111,7 +120,7 @@ function BatteryWindow({ first, start, closeModal, close }: { first: State; star
     checks: { ok: X.start, go: () => void begin(), no: t.state ? X.hide : X.later, out: t.state ? leave : back },
     // Leaving never stops the test: that has its own button, so that B cannot do it by accident.
     progress: { ok: X.hide, go: leave, no: undefined, out: leave },
-    result: { ok: X.done, go: back, no: undefined, out: back },
+    result: counting ? { ok: X.keepOn, go: keepOn, no: undefined, out: keepOn } : { ok: X.done, go: back, no: undefined, out: back },
   }[shown];
   return (
     <ConfirmModal

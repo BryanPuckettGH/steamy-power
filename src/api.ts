@@ -242,6 +242,9 @@ export type BatteryResult = {
 export type BatteryTest = {
   state: "waiting" | "ready" | "running" | null;
   full: boolean;
+  unseen: boolean;
+  /** Seconds until it switches off, because the test is over and nobody is there. */
+  off_s: Num;
   blocked: string | null;
   run: { start: number; end: number; seconds: number; wh: number; left_s: Num; aim_w: number; bright: number;
     /** What is settled. null: this handheld does not have it. */
@@ -316,6 +319,8 @@ export const api = {
   warningRead: callable<[number: number], boolean>("warning_read"),
   prepareBatteryTest: callable<[], string | false>("prepare_battery_test"),
   startBatteryTest: callable<[], string | false>("start_battery_test"),
+  keepOn: callable<[], boolean>("keep_on"),
+  batteryTestSeen: callable<[], boolean>("battery_test_seen"),
   stopBatteryTest: callable<[], boolean>("stop_battery_test"),
   batteryTestTimers: callable<[timers: Timers | null, keep: boolean], { awake: boolean; timers: Timers | null }>("battery_test_timers"),
   startCoolingTest: callable<[], string | false>("start_cooling_test"),

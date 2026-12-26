@@ -1,5 +1,16 @@
 [
   {
+    "version": "3.5.1",
+    "date": "2026-12-26",
+    "changes": [
+      "Leave the battery test on overnight and it won't run dead. When it's done, it saves the result, counts down two minutes and turns the handheld off. Press Keep it on if you're there.",
+      "The result comes up by itself the next time you open the app.",
+      "The test now saves every 10 seconds, straight to the drive. If the power goes out in the middle, you lose a few seconds and not the test.",
+      "The app finds new versions much sooner. Before, it could take hours, and even longer if your handheld sleeps a lot. When you open it and a new version is out, it asks right away, also if you said Later to an older one.",
+      "Updates are more fun now: while one is installed, you get silly lines instead of boring ones, like \"Downloading shenanigans\". You will see them from the next update on. If something really goes wrong, it still says so in plain words."
+    ]
+  },
+  {
     "version": "3.5.0",
     "date": "2026-12-26",
     "changes": [

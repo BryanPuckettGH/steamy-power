@@ -115,6 +115,18 @@ def helpers(s):
     return sorted({n for n in (s.read(p) for p in s.glob("/proc/[0-9]*/comm")) if n and n.startswith(known)})
 
 
+def switch_off():
+    """Off, or at least asleep. Which of the two worked, or None. `-i`: whatever asks to wait, a
+    battery that is almost empty does not."""
+    for what in ("poweroff", "suspend"):
+        try:
+            if subprocess.run(["systemctl", "-i", what], capture_output=True, timeout=20, env={"PATH": "/usr/bin:/bin"}).returncode == 0:
+                return what
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return None
+
+
 def journal():
     """What the kernel and SteamOS said about power and fans since boot. Only
     matching lines are kept, so nothing unrelated ends up in the report. journalctl

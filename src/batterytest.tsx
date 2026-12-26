@@ -106,7 +106,7 @@ export function Progress({ state, stop }: { state: State; stop: () => void }) {
 }
 
 export function Result({ state, again }: { state: State; again: () => void }) {
-  const { last: r, older } = state.battery_test;
+  const { last: r, older, off_s: off } = state.battery_test;
   if (!r) return null;
   const grade = r.percent == null ? null : r.percent >= GOOD ? "good" : r.percent >= FAIR ? "fair" : "poor";
   const both = (wh: Num, mah: Num) => (wh == null ? "–" : one(wh, "Wh") + (mah == null ? "" : ` / ${num(mah)}\u00a0mAh`));
@@ -129,6 +129,11 @@ export function Result({ state, again }: { state: State; again: () => void }) {
   ] as [string, string][];
   return (
     <>
+      {off != null && (
+        <div style={{ marginBottom: 10 }}>
+          <VerdictBox v={{ tone: "wait", text: X.offIn(`${Math.floor(off / 60)}:${String(off % 60).padStart(2, "0")}`), detail: X.offWhy }} />
+        </div>
+      )}
       <VerdictBox
         v={{ tone: grade ? ({ good: "good", fair: "wait", poor: "bad" } as const)[grade] : "idle", text: inShort(r) ?? X.short, detail: grade ? X.grades[grade] : undefined }}
       />
@@ -149,9 +154,11 @@ export function Result({ state, again }: { state: State; again: () => void }) {
           </div>
         </>
       )}
-      <Focusable className="sl-buttons" flow-children="row">
-        <Press onPress={again}>{X.again}</Press>
-      </Focusable>
+      {off == null && (
+        <Focusable className="sl-buttons" flow-children="row">
+          <Press onPress={again}>{X.again}</Press>
+        </Focusable>
+      )}
     </>
   );
 }

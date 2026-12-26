@@ -36,6 +36,8 @@ class World:
         # A stand-in module: patching the real one would stop asyncio's own clock.
         clock = types.SimpleNamespace(monotonic=lambda: self.now, time=time.time, strftime=time.strftime)
         monkeypatch.setattr(main, "time", clock)
+        self.switched_off = []
+        monkeypatch.setattr(main.system, "switch_off", lambda: self.switched_off.append(self.now) or "poweroff")
         self.asleep = 0       # seconds, all sleeps together
         monkeypatch.setattr(main, "boottime", lambda: self.now + self.asleep)
         (tmp_path / "run").mkdir(exist_ok=True)

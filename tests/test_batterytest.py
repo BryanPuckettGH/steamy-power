@@ -89,7 +89,7 @@ def test_from_full_to_the_result(w, sent):
         await p.set_game_mode("aaa")
         await w.run(3)
         mode = p.power.mode()
-        assert (await p.get_state())["battery_test"] == {"state": None, "full": False, "last": None, "older": [], "run": None, "blocked": None}
+        assert (await p.get_state())["battery_test"] == {"state": None, "full": False, "unseen": False, "last": None, "older": [], "run": None, "blocked": None, "off_s": None}
         assert await p.prepare_battery_test() == "started"
         assert await p.prepare_battery_test() == "busy"
         await w.run(3)
@@ -139,8 +139,15 @@ def test_from_full_to_the_result(w, sent):
         assert r["mah"]["new"] == 6373 and r["mah"]["whole"] == pytest.approx(r["whole"] / 7.72 * 1000, abs=8)
         assert r["mah"]["lost"] == pytest.approx(6373 - r["mah"]["whole"], abs=2)
         assert r["new_lasts_s"] == pytest.approx(49.2 * 0.84 / 18 * 3600, abs=30) and r["volts"] == [8.4, 6.9]
+        view = (await p.get_state())["battery_test"]
+        assert view["unseen"] and 110 <= view["off_s"] <= 120
         await w.run(20)
-        assert [a for a in sent if a[0] == "battery_empty"]      # now it may come
+        assert not [a for a in sent if a[0] == "battery_empty"]      # one window is enough
+        await p.keep_on()
+        await w.run(130)
+        assert [a for a in sent if a[0] == "battery_empty"] and not w.switched_off
+        await p.battery_test_seen()
+        assert not (await p.get_state())["battery_test"]["unseen"]
         assert not os.path.exists(p.bt.path) and len(json.load(open(p.bt.results_path))) == 1
         await p._unload()
     asyncio.run(go())
@@ -314,3 +321,112 @@ def test_a_screen_that_cannot_be_set(tmp_path):
     for _ in range(20):
         screen.hold(plan)
     assert len(tried) == 5 and screen.holds(plan) is None
+
+
+async def finish(w):
+    p = await begin(w)
+    await drain(w, 40, step=5)
+    battery(w, 5, -18)
+    await w.run(5)
+    assert news_of(p) == "finished" and p._off_at
+    return p
+
+
+def news_of(p):
+    return p.bt.results[-1]["reason"]
+
+
+def test_nobody_is_there(w, sent):
+    """It is saved first, switches off, and the result waits for the next start."""
+    async def go():
+        p = await finish(w)
+        await w.run(100)
+        assert not w.switched_off and json.load(open(p.bt.results_path))[-1]["seen"] is False
+        await w.run(30)
+        assert len(w.switched_off) == 1 and p._off_at is None
+        await w.run(200)
+        assert len(w.switched_off) == 1
+        await p._unload()
+        p = await w.start()
+        assert (await p.get_state())["battery_test"]["unseen"]
+        await p.battery_test_seen()
+        await p._unload()
+        p = await w.start()
+        view = (await p.get_state())["battery_test"]
+        assert not view["unseen"] and view["last"]["reason"] == "finished"
+        await p._unload()
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("how", ["charger", "game", "sleep", "again"])
+def test_somebody_is_there(w, sent, how):
+    async def go():
+        p = await finish(w)
+        if how == "charger":
+            battery(w, 5, 20, plugged=True)
+        elif how == "game":
+            await p.set_running_game(570, "Dota")
+        elif how == "sleep":
+            await p.on_resume()
+        else:
+            assert await p.prepare_battery_test() == "started"
+        await w.run(130)
+        assert not w.switched_off and p._off_at is None
+        await p._unload()
+    asyncio.run(go())
+
+
+def test_only_the_end_of_the_test_switches_off(w, sent):
+    async def go():
+        p = await begin(w)
+        await drain(w, 20, step=5)
+        await p.stop_battery_test()
+        await w.run(130)
+        assert not w.switched_off and p._off_at is None
+        await p._unload()
+    asyncio.run(go())
+
+
+def test_ended_while_it_is_being_saved(tmp_path):
+    """Saving happens in a thread. It must not bring the ended test back."""
+    import threading
+    t, look = alone(tmp_path)
+    look(1, 100, True, 0)
+    t.start()
+    look(2, 100)
+    for now in range(3, 100):
+        look(now, 99)
+    savers = [threading.Thread(target=t.save) for _ in range(20)]
+    for s in savers:
+        s.start()
+    t.end("cancelled")
+    for s in savers:
+        s.join()
+    assert not os.path.exists(t.path)
+
+
+def test_half_a_file_is_never_read(tmp_path):
+    """The power goes while it writes: the last whole one counts."""
+    t, look = alone(tmp_path)
+    look(1, 100, True, 0)
+    t.start()
+    look(2, 100)
+    for now in range(3, 200):
+        look(now, 98)
+    t.save()
+    with open(t.path + ".tmp", "w") as f:
+        f.write('{"run": {"at"')
+    put(tmp_path, BOOT, "two")
+    again = batterytest.BatteryTest(t.s, str(tmp_path / "data"), load=NoLoad())
+    assert again.results[-1]["reason"] == "died" and again.results[-1]["seconds"] == 197 and again.unseen
+
+
+def test_off_or_else_asleep(monkeypatch):
+    import types
+
+    from steamy import system
+    asked, works = [], {"poweroff": 1, "suspend": 0}
+    monkeypatch.setattr(system.subprocess, "run", lambda words, **k: asked.append(words[-1]) or types.SimpleNamespace(returncode=works[words[-1]]))
+    assert system.switch_off() == "suspend" and asked == ["poweroff", "suspend"]
+    works["poweroff"] = 0
+    assert system.switch_off() == "poweroff"
