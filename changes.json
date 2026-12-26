@@ -1,5 +1,16 @@
 [
   {
+    "version": "3.5.0",
+    "date": "2026-12-26",
+    "changes": [
+      "New for the original Legion Go: find out if your fan is full of dust. Even a handheld that is one year old can be caked with it, and then it runs hot and loud. The button is under Help.",
+      "Pull out the charger, stand it upright and press Start. For 5 to 12 minutes the app holds the fan at one speed, makes the processor work, first a little and then a lot, and measures how well the heat gets out. A warm or a cold room makes no difference.",
+      "Then you see where yours is between clean and dusty, and a short guide shows how to clean it, from outside or from inside.",
+      "Test again after cleaning and mark it as \"I just cleaned it\". Later tests are compared with that one, which is the surest way to see dust coming back.",
+      "The test stops by itself at 82°C, and all your settings come back. The result is a good guess and not a certain answer, because only a few people have published numbers to compare with."
+    ]
+  },
+  {
     "version": "3.4.0",
     "date": "2026-12-26",
     "changes": [

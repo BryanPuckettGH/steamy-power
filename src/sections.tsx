@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, type HistoryPoint, type State } from "./api";
 import { openBackups } from "./backup";
 import { BatteryButton } from "./batterypage";
+import { CoolingButton } from "./coolingtest";
 import { HistoryChart } from "./charts";
 import { FanTestButton } from "./fantest";
 import { KidGroup } from "./kid";
@@ -137,6 +138,7 @@ export function HelpSection({ state, act, refresh }: { state: State; act: Act; r
           </ButtonItem>
         </Row>
       )}
+      <CoolingButton state={state} />
       <FanTestButton state={state} refresh={refresh} />
       <Row>
         <ButtonItem layout="below" description={state.handheld.tested ? H.reportHelp : H.reportHelpNew} onClick={() => say(api.saveReport().then(H.reportSaved))}>

@@ -8,6 +8,7 @@ import { api, type ChargerNotice, type HistoryPoint, type Source, type State } f
 import { letGo, syncAwake } from "./awake";
 import { closeBattery, testNews } from "./batterypage";
 import { MainChoice, SourceChoice } from "./choices";
+import { closeCooling, coolingNews } from "./coolingtest";
 import { CoffeeCard } from "./coffee";
 import { Hero } from "./hero";
 import { KidBanner, openKid } from "./kid";
@@ -232,6 +233,9 @@ export default definePlugin(() => {
   const onTest = addEventListener<[news: string]>("battery_test", (news) => {
     testNews(news, (body) => toaster.toast({ title: T.batteryTest.title, body, icon, duration: 15000 })).catch((e) => console.error("Steamy Power: battery test", e));
   });
+  const onCooling = addEventListener<[news: string]>("cooling_test", (news) => {
+    coolingNews(news, (body) => toaster.toast({ title: T.coolingTest.title, body, icon, duration: 15000 }));
+  });
   const awakeTimer = setTimeout(syncAwake, 5000);      // a test may have ended while Steam was closed
   const onSaving = addEventListener<[percent: number]>("saving_started", (percent) => {
     toaster.toast({ title: T.toast.savingTitle(percent), body: T.toast.saving, icon, duration: 10000 });
@@ -298,6 +302,8 @@ export default definePlugin(() => {
       removeEventListener("battery_test", onTest);
       clearTimeout(awakeTimer);
       closeBattery();
+      removeEventListener("cooling_test", onCooling);
+      closeCooling();
       letGo();
       removeEventListener("fan_stopped_hot", onStopped);
       removeEventListener("fan_runs_again", onRunsAgain);

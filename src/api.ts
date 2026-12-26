@@ -175,6 +175,7 @@ export type State = {
   charging: { plugged: boolean; watts: Num; deal: { kind: "pd" | "usb"; watts: Num } | null; why: string | null; needs: number };
   health: { percent: Num; full_wh: Num; new_wh: Num; cycles: Num };
   battery_test: BatteryTest;
+  cooling_test: CoolingTest | null;      // null: not on this handheld
   sensors: {
     cpu_c?: Num;
     gpu_c?: Num;
@@ -251,6 +252,20 @@ export type BatteryTest = {
 };
 export type Timers = Record<string, number>;
 
+/** One finished test of the cooling, see coolingtest.py. `change`: percent worse (or better, below 0) than an earlier one. */
+export type CoolingResult = {
+  at: number; reason: string; per_watt: number; cleaned: boolean; grade: "good" | "unsure" | "worse" | "bad"; paste: boolean; warm_place: boolean;
+  high: { temp: number; watts: number; rpm: Num }; change: Num; than: "clean" | "before" | null; differs: boolean;
+};
+export type CoolingTest = {
+  part: "low" | "high" | null;
+  done: number | false;
+  ready: Record<string, boolean>;      // the checklist before it starts
+  busy: boolean;
+  last: { reason: string; result: boolean } | null;      // how the newest one ended, since the app started
+  result: CoolingResult | null;
+};
+
 /** Our other apps. */
 export type Other = "glowy" | "remappy";
 
@@ -303,6 +318,9 @@ export const api = {
   startBatteryTest: callable<[], string | false>("start_battery_test"),
   stopBatteryTest: callable<[], boolean>("stop_battery_test"),
   batteryTestTimers: callable<[timers: Timers | null, keep: boolean], { awake: boolean; timers: Timers | null }>("battery_test_timers"),
+  startCoolingTest: callable<[], string | false>("start_cooling_test"),
+  stopCoolingTest: callable<[], boolean>("stop_cooling_test"),
+  coolingCleaned: callable<[yes: boolean], boolean>("cooling_cleaned"),
   ease: callable<[], boolean>("ease"),
   stopEasing: callable<[], boolean>("stop_easing"),
   tryWarning: callable<[], boolean>("try_warning"),
