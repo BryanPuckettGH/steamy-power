@@ -112,11 +112,37 @@ export const railNames = (s: State, files: string[]) =>
 export const heatCapHelp = (s: State) =>
   all(s.can.modes && (s.can.full ? T.advanced.heatCapFull : T.advanced.heatCapOwn), T.advanced.heatCapHelp(s.settings.heat_cap_minutes, s.can.heat_floor));
 
-export const batteryFlow = ({ battery_w: w, battery_status: status }: State["sensors"]) => {
+export const batteryFlow = ({ battery_w: w, battery_status: status, ac_online: plugged }: State["sensors"]) => {
   const B = T.battery;
   if (!w) return (w == null && B.status[status ?? ""]) || B.idle;
-  return w > 0 ? B.charging(exactly(w)) : B.using(exactly(-w));
+  return w > 0 ? B.charging(exactly(w)) : (plugged ? B.losing : B.using)(exactly(-w));
 };
+
+const whole = (w: number) => `${w.toLocaleString(T.locale, { maximumFractionDigits: 1 })}\u00a0W`;
+
+/** What the charger promised, or that there is none. */
+export function chargerSays({ plugged, deal }: State["charging"]): string {
+  const B = T.battery;
+  if (!plugged && !deal) return B.noCharger;
+  if (deal?.watts) return B.offers(whole(deal.watts));
+  return deal?.kind === "usb" ? B.plainUsb : B.noWatts;
+}
+
+const CHARGE_TONES: Record<string, Verdict["tone"]> = { charges: "good", rests: "idle", measuring: "idle", even: "wait", slow: "wait", sinks: "wait" };
+
+export function chargeVerdict({ why, deal, needs, watts: flow }: State["charging"]): Verdict | null {
+  const B = T.battery;
+  if (!why) return null;
+  const offered = whole(deal?.watts ?? 0);
+  const [text, detail] = why === "small" ? B.tooSmall(offered, whole(needs)) : why === "enough" ? B.bigEnough(offered) : why === "slow" ? B.tooSlow(exactly(flow ?? 0)) : B.why[why];
+  return { tone: CHARGE_TONES[why] ?? "bad", text, detail };
+}
+
+/** Next to the choices: the reason where one is known, else only that it goes down. */
+export function weakCharger({ charging }: State): string {
+  const v = ["basic", "small", "enough"].includes(charging.why ?? "") && chargeVerdict(charging);
+  return v ? all(v.text + (zh ? "。" : "."), v.detail) : T.battery.weak;
+}
 
 export function timeLeft(minutes: Num): string {
   const B = T.battery;

@@ -12,7 +12,7 @@ const WAIT_S = 3; // somebody hammering a button in a game must not close this w
 
 /** Steam's own way to lay its screen over a running game, as for the keyboard. 3: nothing of the
  * game shows through. Other apps for alarms find it in the same way. */
-const OPAQUE = 3;
+export const OPAQUE = 3;
 type Lay = (how: number) => void;
 const layOverGame: Lay | undefined = findModuleChild((m: Record<string, unknown>) => {
   if (typeof m !== "object") return undefined;
@@ -27,7 +27,7 @@ const layOverGame: Lay | undefined = findModuleChild((m: Record<string, unknown>
   return undefined;
 });
 /** Without it the window could lie behind the game, where nobody sees it. So then no game is stopped. */
-const useOverGame: Lay = layOverGame ?? (() => undefined);
+export const useOverGame: Lay = layOverGame ?? (() => undefined);
 export const canCover = !!layOverGame;
 
 const CSS = `
@@ -47,7 +47,7 @@ let open: { number: number; close: () => void } | null = null;
 
 function Warning({ first, closeModal, close }: { first: number | null; closeModal?: () => void; close: () => void }) {
   useOverGame(OPAQUE);
-  const [now, setNow] = useState({ percent: first, plugged: false, paused: false });
+  const [now, setNow] = useState<{ percent: number | null; plugged: boolean; weak?: boolean; paused: boolean }>({ percent: first, plugged: false, paused: false });
   const [wait, setWait] = useState(WAIT_S);
   const alive = useRef(true);
   useEffect(() => {
@@ -77,7 +77,7 @@ function Warning({ first, closeModal, close }: { first: number | null; closeModa
   const leave = () => {
     if (!wait) (closeModal ?? close)();
   };
-  const { percent, plugged, paused } = now;
+  const { percent, plugged, weak, paused } = now;
   return (
     <ConfirmModal
       strTitle=""
@@ -96,7 +96,7 @@ function Warning({ first, closeModal, close }: { first: number | null; closeModa
           {percent ?? "?"}%
         </div>
         <div className="lb-head">{plugged ? L.charging : L.title}</div>
-        <div className="lb-text">{plugged ? L.chargingText : L.text}</div>
+        <div className="lb-text">{plugged ? L.chargingText : weak ? L.weakText : L.text}</div>
         {paused && <div className="lb-dim">{L.paused}</div>}
       </div>
     </ConfirmModal>

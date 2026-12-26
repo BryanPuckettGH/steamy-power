@@ -28,6 +28,7 @@ DEFAULTS = {
     "battery_warning": True,    # the window in the middle of the screen, see lowbattery.py
     "battery_warning_level": 5,
     "battery_warning_pause": True,
+    "charger_notice": True,     # a window when a charger gives too little, see charging.py
     "save_dim": False,
     "save_wifi": False,
     "save_bluetooth": False,

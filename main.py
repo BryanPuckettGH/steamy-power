@@ -17,9 +17,9 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, counter, devices, fantest, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, system, update
+from steamy import anyreport, charging, counter, devices, fantest, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, system, update
 from steamy.backups import Backups
-from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, situation
+from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, easing, situation
 from steamy.curvefan import SLOWEST, CurveFan
 from steamy.diagnose import LOUD_RPM, START_C, Diagnosis, dump, static_findings
 from steamy.fan import CUSTOM, GUARD_C, PRESETS, STEP_TEMPS, FanController, interp
@@ -49,6 +49,11 @@ SWITCH_S = 3          # a plug that wiggles does not switch back and forth
 OVERRIDE_RETRY_S = 10    # pause between two attempts to switch the override off
 OVERRIDE_TRIES = 6       # within ten minutes, then something else wants it on
 DRAW_S = 90           # the battery's watts are averaged over this long, because games go up and down
+NOTICE_S, NOTICE_SURE_S = 20, 60       # a charger is judged after so long, or when only the battery tells
+NOTICE_HOLDS_S = 10   # and only if it stays like that
+OUT_S = 5             # a charger that is gone this long is gone
+CHARGE_S = 60         # for the charging speed. A Legion Go on the charger can switch between the two every few seconds
+HEALTH_S = 60         # the battery's own numbers change over weeks
 ONCE_S = 60           # unplugged this long, "charge to 100% once" is over. A plug may wiggle
 LIMIT_LOST = 3        # percent above the charge limit and still charging: it is not kept
 LIMIT_LOST_S, LIMIT_AGAIN_S = 180, 600      # for this long, and so long between two attempts
@@ -140,7 +145,15 @@ class Plugin:
         self._louder_since = None
         self.auto_quieter = False     # than the speeds somebody chose
         self._flow = deque(maxlen=DRAW_S)      # watts out of (below 0) or into the battery, one per second
+        self._charge = deque(maxlen=CHARGE_S)      # the same since the charger went in, also when it goes up and down
         self._most_plugged = None     # the highest battery level since the charger went in
+        self._health_seen = None      # (when, the battery's own numbers)
+        self._deal, self._deal_fresh = "?", False       # what the USB-C port says, and whether that ever changed
+        self._ac_seen = False
+        self._in_since = self._out_since = None
+        self._bad_since = self._told = None
+        self.losing = False           # on the charger, and the battery goes down. No reason to feel safe
+        self.eased = None             # fewer watts while a weak charger is in: the name of the choice
         self._drains_since = None     # plugged in, and it goes down without a break
         self.weak_charger = False     # plugged in, and the battery still goes down
         self._once_plugged = False    # "charge to 100% once" has had a charger
@@ -355,6 +368,8 @@ class Plugin:
         """The choices in use."""
         if self.saving:
             return Choices(SAVING, None, self.power.current_profile, self.hand.fan_follows)
+        if self.eased:
+            return Choices(easing(self.eased), None, self.power.current_profile, self.hand.fan_follows)
         return self._choices(self._data(self._which(None)))
 
     def _which(self, source):
@@ -373,6 +388,8 @@ class Plugin:
         if change(self._choices(data)) is False:
             return False
         self.settings["sets"][source] = data
+        if self._data(source) is self._data(self._which(None)):
+            self.eased = None         # somebody wants something else now
         if "tdp" in self.now.parts() - before.parts() and self.hand.fan == "chip":
             self.settings["fan_needs_custom"] = False   # try the matching light again
         self._save()
@@ -384,7 +401,7 @@ class Plugin:
         return True
 
     def _in_use(self, source):
-        return not self.saving and self._data(source) is self._data(self._which(None))
+        return not self.saving and not self.eased and self._data(source) is self._data(self._which(None))
 
     async def _hand_over(self, before):
         """After other choices came into use. `before` are the ones until now. Parts we
@@ -478,8 +495,9 @@ class Plugin:
                 self._keep_override_off(now, temp)
                 self._note_mode(now)
                 await self._watch_battery(now, s["ac_online"], s["battery_pct"])
-                await self._watch_low_battery(now, s["ac_online"], s["battery_pct"])
+                await self._watch_low_battery(now, s["ac_online"] and not self.losing, s["battery_pct"])
                 await self._watch_charger(s)
+                await self._watch_weak(now, s)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
                 self._watch_noise(now, temp, s)
@@ -693,7 +711,8 @@ class Plugin:
             if how == "new":
                 await self._warning_begins(covers)
         s = self.sensors
-        return how and {"percent": s.get("battery_pct"), "plugged": bool(s.get("ac_online")), "paused": bool(self.freezer.held)}
+        return how and {"percent": s.get("battery_pct"), "plugged": bool(s.get("ac_online")) and not self.losing,
+                        "weak": self._connected() and (self.losing or not s.get("ac_online")), "paused": bool(self.freezer.held)}
 
     async def warning_read(self, number: int):
         """Somebody pressed the button in it. Works with Kid Mode too: it is meant for the kids."""
@@ -733,7 +752,7 @@ class Plugin:
         if (not self.weak_charger and (lost >= WEAK_POINTS or lost >= 1 and for_long)
                 and average is not None and average < -2 and percent < self.power.charge_stops_at() - FULL_ENOUGH):
             self.weak_charger = True
-            self._event("weak_charger", battery=percent, watts=average)
+            self._event("weak_charger", battery=percent, watts=average, promised=(charging.deal(self.sys) or {}).get("watts"))
             await decky.emit("weak_charger", percent)
 
     async def _watch_once(self, now, s):
@@ -768,6 +787,100 @@ class Plugin:
 
     def _average_flow(self):
         return round(sum(self._flow) / len(self._flow), 1) if len(self._flow) >= 15 else None
+
+    def _promise(self):
+        """What the USB-C port says. Without a charger only if it has changed since we look, because
+        nobody knows whether every handheld takes it back when the plug is pulled."""
+        return self._deal if self._deal != "?" and (self._deal_fresh or self.sensors.get("ac_online")) else None
+
+    def _connected(self):
+        return bool(self.sensors.get("ac_online") or self._promise())
+
+    async def _watch_weak(self, now, s):
+        """A window for a charger that gives too little: once for each time it is plugged in."""
+        deal, before = charging.deal(self.sys), (self._deal, bool(self._ac_seen))
+        self._deal_fresh = self._deal_fresh or self._deal != "?" and deal != self._deal
+        self._deal, self._ac_seen = deal, bool(s["ac_online"])
+        if not self._connected():
+            self._charge.clear()
+            self.losing, self._bad_since = False, None
+            self._out_since = self._out_since or now
+            if now - self._out_since >= OUT_S:
+                self._in_since = self._told = None
+                if self.eased:
+                    self._ease(None)
+            return
+        self._out_since = None
+        if self._in_since is None or before != (deal, self._ac_seen):
+            self._charge.clear()      # another charger, or it has just started to give something
+            self._in_since, self._bad_since = now, None
+        if s["battery_w"] is not None:
+            self._charge.append(s["battery_w"])
+        c = self._charging()
+        if c["watts"] is not None:
+            self.losing = c["watts"] < charging.LOSES or self.losing and c["watts"] < 0
+        why, percent = c["why"], s["battery_pct"]
+        bad = (why in ("small", "basic", "slow", "refused")
+               or now - self._in_since >= NOTICE_SURE_S and (why == "loses" or why == "enough" and self.weak_charger
+                   or why == "even" and percent is not None and percent < self.power.charge_stops_at() - FULL_ENOUGH))
+        if not bad:
+            self._bad_since = None
+            return
+        self._bad_since = self._bad_since or now
+        if (not self.settings["charger_notice"] or self._diagnosing() or self.low.state in ("due", "open") or self.eased
+                or self._told and (self._told != "slow" or why == "slow")
+                or now - self._in_since < NOTICE_S or now - self._bad_since < NOTICE_HOLDS_S):
+            return
+        self._told = why
+        self._event("charger_notice", why=why, watts=c["watts"], promised=(c["deal"] or {}).get("watts"), battery=percent)
+        await decky.emit("charger_notice", {**c, "percent": percent, "offer": self._offer(c["watts"])})
+
+    def _offer(self, flow):
+        """Fewer watts, where that is possible here."""
+        if not self.supported or self.saving or self.eased or not self.power.works():
+            return None
+        found = charging.lighter(self._limit(), flow, {n: self._watts_of(n) for n in ("aaa", "middle", "indie")})
+        return found and dict(zip(("name", "watts", "charges"), found))
+
+    def _ease(self, name):
+        before, self.eased = self.now, name
+        self._event("eased", choice=name)
+        # Not awaited: handing back the power is slow, and this can be the fan loop.
+        self.tasks.append(asyncio.get_running_loop().create_task(self._hand_over(before)))
+
+    async def ease(self):
+        """The button in that window. Works with Kid Mode too: it only takes away watts, and only
+        until the charger is out."""
+        offer = self._offer(self._charging()["watts"]) if self._connected() else None
+        if not offer:
+            return False
+        await self._stop_diagnosis()
+        self._ease(offer["name"])
+        return True
+
+    @setting
+    async def stop_easing(self):
+        if self.eased:
+            self._ease(None)
+        return True
+
+    def _charging(self):
+        """How charging goes, for the panel and the report."""
+        s, deal = self.sensors, self._promise()
+        plugged, flow = bool(s.get("ac_online")), None
+        if len(self._charge) >= 15:
+            flow = round(sum(self._charge) / len(self._charge), 1)
+        why = charging.why(plugged, flow, s.get("battery_pct"), s.get("battery_status"),
+                           self.power.charge_stops_at(), deal, self.hand.charger)
+        if plugged and s.get("battery_w") is None:
+            why = None
+        return {"plugged": plugged, "watts": flow, "deal": deal, "why": why, "needs": self.hand.charger}
+
+    def _health(self):
+        now = time.monotonic()
+        if self._health_seen is None or now - self._health_seen[0] >= HEALTH_S:
+            self._health_seen = now, charging.health(self.sys, hw.battery(self.sys))
+        return self._health_seen[1]
 
     def _minutes_left(self):
         """Until the battery is empty, if everything stays as it is now."""
@@ -1184,6 +1297,7 @@ class Plugin:
             "saving": {"on": self.saving, "stopped": self.saving_stopped,
                        "waiting": self.saver.waiting(self._extras())},
             "battery": {"minutes_left": self._minutes_left(), "weak_charger": self.weak_charger},
+            "charging": self._charging(), "health": self._health(), "eased": self.eased,
             "sensors": self.sensors, "rpm": self.rpm, "mode": self._mode,
             "mode_change": None if self.mode_change is None else {
                 "was": self.mode_change["was"], "by_plugin": self.mode_change["by_plugin"],
@@ -1732,6 +1846,7 @@ class Plugin:
             "what the app offers here": self._abilities(),
             "now": {**self.sensors, "fan_rpm": self.rpm, "power_mode": self.power.mode()},
             "what this handheld has": await asyncio.to_thread(anyreport.collect, self.sys.read, self.sys.glob),
+            "charging": self._charging(), "battery health": self._health(),
             "fan": {**self.fan.view(), "choice": self.now.fan(), "stands still": self.fan_stopped,
                     "switch": ec and ec.switch(), "table": ec and ec.table(),
                     "full_speed_override": ec and ec.full_speed(), "chip_temps": ec and ec.chip_temps(),

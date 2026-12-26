@@ -29,6 +29,13 @@ EMPTY = {
 
 # "Save my game": the lowest of everything, whatever was picked.
 SAVING = {**EMPTY, "fan_enabled": True, "power_owner": "app", "power": "indie"}
+
+
+def easing(power):
+    """Fewer watts for as long as a weak charger is in. Nobody's own choices are changed."""
+    return {**EMPTY, "fan_enabled": True, "power_owner": "app", "power": power}
+
+
 LEVEL_BACK = 3      # percent above the limit before it switches back
 SAVING_BACK = 5
 

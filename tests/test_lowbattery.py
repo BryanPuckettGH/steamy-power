@@ -63,7 +63,7 @@ def test_from_the_warning_to_the_button(world, sent):
         assert asked(sent) == [(5, 1)]
         assert states(w) == "SSSSSS" and not beacon(w)           # nothing before somebody can see why
         said = await beats(w, p, 1, 20)
-        assert said == {"percent": 5, "plugged": False, "paused": True}
+        assert said == {"percent": 5, "plugged": False, "weak": False, "paused": True}
         assert states(w) == "SSSTTT" and beacon(w) and p.power.mode() == "performance"
         assert await p.warning_read(1)
         assert states(w) == "SSSSSS" and not beacon(w) and p.power.mode() == "balanced"

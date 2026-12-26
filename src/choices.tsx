@@ -17,7 +17,7 @@ import { CurveChart } from "./charts";
 import { openCurve } from "./curve";
 import { FanTestButton } from "./fantest";
 import { openKid } from "./kid";
-import { controls, fanMissing, fanOnTop, fans as fansFor, gameModes, pair, powerProblem, powers as powersFor, sourceAbout, sourceName, timeLeft } from "./say";
+import { controls, fanMissing, fanOnTop, fans as fansFor, gameModes, pair, powerProblem, powers as powersFor, sourceAbout, sourceName, timeLeft, weakCharger } from "./say";
 import { T } from "./strings";
 import { ACCENT } from "./styles";
 import { openSwitch } from "./switch";
@@ -43,6 +43,16 @@ export function SourceChoice({ state, show, act }: { state: State; show: (source
           </div>
           <ButtonItem layout="below" onClick={() => act(api.stopSaving())}>
             {S.stopSaving}
+          </ButtonItem>
+        </Row>
+      )}
+      {state.eased && !saving.on && (
+        <Row>
+          <div style={{ marginBottom: 8 }}>
+            <VerdictBox v={{ tone: "wait", text: T.battery.eased(T.modes.names[state.eased]), detail: T.battery.easedWhy }} />
+          </div>
+          <ButtonItem layout="below" onClick={() => act(api.stopEasing())}>
+            {T.battery.easeBack}
           </ButtonItem>
         </Row>
       )}
@@ -78,7 +88,7 @@ export function SourceChoice({ state, show, act }: { state: State; show: (source
             {state.source.live && runsDown(state.sensors) && (
               <div className="sl-note">{pair(T.battery.left, timeLeft(state.battery.minutes_left))}</div>
             )}
-            {state.battery.weak_charger && <div className="sl-note" style={{ marginTop: 6, color: "#ffa64d" }}>{T.battery.weak}</div>}
+            {state.battery.weak_charger && <div className="sl-note" style={{ marginTop: 6, color: "#ffa64d" }}>{weakCharger(state)}</div>}
           </>
         )}
         <div className="sl-line" />

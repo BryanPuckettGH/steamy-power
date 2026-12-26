@@ -1,5 +1,17 @@
 [
   {
+    "version": "3.3.0",
+    "date": "2026-12-26",
+    "changes": [
+      "My family used a car charger that was too weak, and nothing on the screen said so. The battery just kept going down until the handheld turned off. So now the app tells you.",
+      "When a charger gives too little to play and charge, a window says how fast it's charging and offers a choice with fewer watts. Your own choice comes back when you unplug. You can turn the window off under Battery and alerts.",
+      "The big low battery warning now also comes while a charger is in, if the battery still goes down.",
+      "Battery and alerts shows how fast the battery is charging, what your charger offers, and what to try if it isn't enough.",
+      "New: battery health, like on a phone. You see how much a full battery still holds compared with a new one, and how many charge cycles it has had.",
+      "What flows through the cable right now can't be measured, so the app doesn't pretend to. If your handheld doesn't report something, it says so."
+    ]
+  },
+  {
     "version": "3.2.0",
     "date": "2026-12-26",
     "changes": [

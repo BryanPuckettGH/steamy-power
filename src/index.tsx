@@ -4,18 +4,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FaBatteryThreeQuarters, FaChartArea, FaChevronRight, FaFan, FaSlidersH, FaStethoscope } from "react-icons/fa";
 import { version as BUILT } from "../package.json";
 import { openAbout, openWeb, OtherApps } from "./about";
-import { api, type HistoryPoint, type Source, type State } from "./api";
+import { api, type ChargerNotice, type HistoryPoint, type Source, type State } from "./api";
 import { MainChoice, SourceChoice } from "./choices";
 import { CoffeeCard } from "./coffee";
 import { Hero } from "./hero";
 import { KidBanner, openKid } from "./kid";
 import { SteamyLogo } from "./logo";
 import { Newcomer } from "./newcomer";
-import { closeWarning, openWarning } from "./lowbattery";
+import { closeCharger, openCharger } from "./weakcharger";
+import { canCover, closeWarning, openWarning } from "./lowbattery";
 import { engineChanged } from "./power";
 import { oneName, running, useSituation } from "./rename";
 import { AdvancedSection, BatterySection, HelpSection, HistorySection } from "./sections";
-import { conflict, helpHint, noPower, num, slowVerdict, stoppedToast } from "./say";
+import { chargeVerdict, conflict, helpHint, noPower, num, slowVerdict, stoppedToast } from "./say";
 import { T } from "./strings";
 import { ACCENT, Styles } from "./styles";
 import { isOldPage, justUpdated, replaceOldPage, RestartPage, SafePage, useUpdate } from "./update";
@@ -200,8 +201,10 @@ export default definePlugin(() => {
   const onRunsAgain = addEventListener<[]>("fan_runs_again", () => {
     toaster.toast({ title: T.name, body: T.toast.runsAgain, icon });
   });
-  const onWeak = addEventListener<[percent: number]>("weak_charger", () => {
-    toaster.toast({ title: T.toast.weakTitle, body: T.toast.weak, icon, duration: 10000 });
+  const onWeak = addEventListener<[notice: ChargerNotice]>("charger_notice", (notice) => {
+    if (canCover || runningGame().appid == null) return openCharger(notice);
+    const v = chargeVerdict(notice);      // a window could lie behind the game
+    if (v) toaster.toast({ title: v.text, body: v.detail, icon, duration: 15000 });
   });
   const onSlow = addEventListener<[cure: string]>("slow_after_sleep", (cure) => {
     const { text, detail } = slowVerdict(cure);
@@ -288,7 +291,8 @@ export default definePlugin(() => {
       closeWarning();
       removeEventListener("fan_stopped_hot", onStopped);
       removeEventListener("fan_runs_again", onRunsAgain);
-      removeEventListener("weak_charger", onWeak);
+      removeEventListener("charger_notice", onWeak);
+      closeCharger();
       removeEventListener("charged_once", onCharged);
       removeEventListener("fan_calmed", onCalmed);
       removeEventListener("slow_after_sleep", onSlow);

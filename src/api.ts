@@ -42,6 +42,7 @@ export type Settings = {
   battery_warning: boolean;
   battery_warning_level: number;
   battery_warning_pause: boolean;
+  charger_notice: boolean;
   save_dim: boolean;
   save_wifi: boolean;
   save_bluetooth: boolean;
@@ -169,6 +170,10 @@ export type State = {
   ec_error: string | null;
   settings: Settings;
   battery: { minutes_left: Num; weak_charger: boolean };
+  /** `watts`: measured, into the battery. `deal`: what the charger promised, not what flows. */
+  eased: Preset | null;     // fewer watts while a weak charger is in
+  charging: { plugged: boolean; watts: Num; deal: { kind: "pd" | "usb"; watts: Num } | null; why: string | null; needs: number };
+  health: { percent: Num; full_wh: Num; new_wh: Num; cycles: Num };
   sensors: {
     cpu_c?: Num;
     gpu_c?: Num;
@@ -223,6 +228,9 @@ export type State = {
   saving: { on: boolean; stopped: boolean; waiting: string[] };
 };
 
+/** For the window about a weak charger. `offer.charges`: the battery should fill with those watts. */
+export type ChargerNotice = State["charging"] & { percent: Num; offer: { name: Preset; watts: number; charges: boolean } | null };
+
 /** Our other apps. */
 export type Other = "glowy" | "remappy";
 
@@ -269,8 +277,10 @@ export const api = {
   deleteBackup: callable<[place: string, name: string], boolean>("delete_backup"),
   followOther: callable<[source: Source], boolean>("follow_other"),
   saveReport: callable<[], string>("save_report"),
-  warningBeat: callable<[number: number, covers: boolean], { percent: Num; plugged: boolean; paused: boolean } | null>("warning_beat"),
+  warningBeat: callable<[number: number, covers: boolean], { percent: Num; plugged: boolean; weak?: boolean; paused: boolean } | null>("warning_beat"),
   warningRead: callable<[number: number], boolean>("warning_read"),
+  ease: callable<[], boolean>("ease"),
+  stopEasing: callable<[], boolean>("stop_easing"),
   tryWarning: callable<[], boolean>("try_warning"),
   onSuspend: callable<[], boolean>("on_suspend"),
   onResume: callable<[], boolean>("on_resume"),

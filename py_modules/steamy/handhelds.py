@@ -54,6 +54,7 @@ class Handheld:
     low: int = 5                       # never fewer watts than this
     lights: bool = False               # the power light shows the mode
     cycles: bool = False               # a button steps through the modes, Custom last
+    charger: int = 0                   # watts of the charger the maker sells it with, 0 if nobody looked it up
     maker: str = ""
     unfit: bool = False                # picked by hand, and nothing of it is here
     full: bool = True                  # there is something above AAA
@@ -98,10 +99,10 @@ CLAW = Handheld({"indie": Preset(LOW, None, False), "middle": Preset(MIDDLE, Non
                 profile="msi-wmi-platform", fan="curve", fan_hwmon="msi_wmi_platform", fan_points=6, maker="MSI", full=False)
 
 KNOWN = {
-    "go1": _lenovo(8, 15, 20, fan="chip", own_to_peak=True),
+    "go1": _lenovo(8, 15, 20, fan="chip", own_to_peak=True, charger=65),
     # Measured on a real one by the maker of Legion Go 2 Companion.
     "go2": _lenovo(8, 16, 20, takes_once=True, low_battery=20),
-    "gos": _lenovo(10, 15, 25, plugged=(10, 15, 30), takes_once=True, low_battery=20, least=(5, 15, 20)),
+    "gos": _lenovo(10, 15, 25, plugged=(10, 15, 30), takes_once=True, low_battery=20, least=(5, 15, 20), charger=65),
     # The most these two give is what ASUS's own fastest mode already uses.
     "ally": _asus(10, 15, 25, 30, full=False, stir=True),
     "ally_x": _asus(13, 17, 25, 30, full=False, stir=True),
@@ -114,7 +115,7 @@ KNOWN = {
                           caps=(4, 20), low=4, own=HIGH, full=False, **ASUS),
     "deck_lcd": Handheld({"indie": Preset((), (6,)), "middle": Preset((), (10,)), "aaa": Preset((), (15,))},
                          caps=(3, 15), low=3, insist=False, download_watts=6, slow_cure="nap", full=False,
-                         maker="Valve"),
+                         charger=45, maker="Valve"),
     "zotac_zone": Handheld({"indie": Preset(CUSTOM, (8, 12, 15)), "middle": Preset(CUSTOM, (15, 20, 24)),
                             "aaa": Preset(CUSTOM, (22, 28, 28))},
                            attributes="zotac_zone_platform", profile="zotac_zone_platform", own=CUSTOM, low=8,
