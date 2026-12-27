@@ -898,7 +898,7 @@ export const en = {
     sister: "Made to go together",
     /** Only in the other languages: that a computer wrote them. */
     contact: "Is there a feature you would like? Write to me:",
-    count: "Based on feedback, AI will continue to be used at a bare minimum, and since my time is limited, I'm focusing on the devices people use the most. To help with that, once per installation, your device model will be sent to GitHub so I can optimize compatibility for those devices. Only the device model is sent and nothing else, so no name, no account, and no serial number.",
+    count: "Based on feedback, AI will continue to be used at a bare minimum, and since my time is limited, I'm focusing on the devices people use the most. To help with that, once per installation and after each update, your device model and app version will be sent to GitHub so I can optimize compatibility for those devices. Only those two are sent and nothing else, so no name, no account, and no serial number.",
     translated: "",
     thanks: "Free and open source, BSD 3-Clause license. Built on ideas and code from Legion of Fans by marcodifatta, SimpleDeckyTDP by Aarron Lee and Legion Go 2 Companion by Rayek, and on what the maker of Decky Ally Companion measured on their own handhelds. Not made by Valve or by the maker of any handheld.",
   },

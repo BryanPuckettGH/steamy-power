@@ -140,7 +140,7 @@ It takes 1 or 2 minutes. No test, no change: until it has passed, the fan stays 
 
 ## Privacy
 
-- **One thing is sent, once per installation:** the model of your handheld, for example "Legion Go". That shows which handhelds to work on first. The app fetches a tiny file from GitHub that is named after the model, and GitHub counts how often. Updates are not counted. No name, no account and no serial number is sent. The code is in [counter.py](py_modules/steamy/counter.py).
+- **Two things are sent, once per installation and once after each update:** the model of your handheld and the version of the app, for example "Legion Go, 3.7.0". That shows which handhelds to work on first. The app fetches a tiny file from GitHub that is named after them, and GitHub counts how often. No name, no account and no serial number is sent. The code is in [counter.py](py_modules/steamy/counter.py).
 - **Reports** hold no names, games or serial numbers, and are only sent when you do it.
 
 ## Fan too loud?
@@ -190,7 +190,7 @@ pnpm run typecheck
 pnpm run package   # the two zips in download/
 ```
 
-`download/SteamyPower.zip` is built by hand with the last command and committed, and so is `download/SteamyLegion.zip`: the same app under its old name, because copies installed under it accept nothing else (`rename.py` says why). Raise the version in `package.json` with each new one, and say what changed in `changes.json`, in plain words: once it is on `main`, every installed copy offers it as an update. GitHub runs the tests on every push, and one of them fails if the zips were not rebuilt. When they pass, GitHub also puts the zip out as a release. The install command and the download link take that one, because GitHub counts its downloads; the app itself only counts its model once (`counter.py`), with files in a release of its own, `handheld-count`. Never delete that release or replace its files: the count would start from 0 again.
+`download/SteamyPower.zip` is built by hand with the last command and committed, and so is `download/SteamyLegion.zip`: the same app under its old name, because copies installed under it accept nothing else (`rename.py` says why). Raise the version in `package.json` with each new one, and say what changed in `changes.json`, in plain words: once it is on `main`, every installed copy offers it as an update. GitHub runs the tests on every push, and one of them fails if the zips were not rebuilt. When they pass, GitHub also puts the zip out as a release. The install command and the download link take that one, because GitHub counts its downloads; the app itself only counts its model once and each version once (`counter.py`), with files in releases of their own, `handheld-count` and `version-count-3.7` and so on. Never delete those releases or replace their files: the count would start from 0 again.
 
 | File | Holds |
 |---|---|

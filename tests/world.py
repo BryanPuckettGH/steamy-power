@@ -46,7 +46,7 @@ class World:
         monkeypatch.setattr(main.system, "journal", lambda: ["a line"])
         monkeypatch.setattr(main.Plugin, "_shutting_down", staticmethod(lambda: False))
         self.counted = []     # the models that were counted, see counter.py
-        monkeypatch.setattr(main.counter, "count", lambda model: self.counted.append(model) or True)
+        monkeypatch.setattr(main.counter, "count", lambda model, version=None: self.counted.append((model, version) if version else model) or True)
         (self.root / "run").mkdir(exist_ok=True)
         self.signals = []
         monkeypatch.setattr(main.lowbattery.Freezer.__init__, "__defaults__", (None, self.signal))

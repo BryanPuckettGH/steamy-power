@@ -41,7 +41,7 @@ TUG_LIMIT = 6         # corrections within a minute before we stop insisting
 MAX_LOOP_ERRORS = 5
 QUIET_RPM = 4500
 WAKE_LOG_S = 180      # how long the fan is followed closely after waking up
-COUNT_FIRST_S, COUNT_AGAIN_S = 60, 3600       # when the model is counted, and how often that is tried without internet
+COUNT_FIRST_S, COUNT_AGAIN_S = 60, 3600       # when model and version are counted, and how often that is tried without internet
 SETTLED_S = 60        # after a start or a wake-up SteamOS still sets modes by itself
 GAME_SETTLED_S = 15   # the same after a game starts or stops, or the charger changes
 SWITCH_S = 3          # a plug that wiggles does not switch back and forth
@@ -2088,7 +2088,7 @@ class Plugin:
         await self._stop_diagnosis()
         before = self.now
         # Whether the fan needs Custom mode was found out on the other device, if it was another one.
-        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted", "tuned", "tuned_on")}
+        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted", "counted_version", "tuned", "tuned_on")}
         self.settings = {**cfg.clean(found), "fan_needs_custom": bool(own["fan_proof"] and own["fan_proof"]["custom"]),
                          "charge_once": False, **own}
         self.saving_stopped = False
@@ -2123,11 +2123,15 @@ class Plugin:
         return {"latest": latest, "available": available, "error": error, "changes": changes}
 
     async def _count(self):
-        """Tells how many handhelds of each model have this app, see counter.py. Once, ever."""
-        if self.settings["counted"] or not await asyncio.to_thread(counter.count, self.device["id"]):
-            return
-        self.settings["counted"] = True
-        self._save()
+        """Tells how many handhelds of each model have this app, once ever, and which version they
+        run, once per version. See counter.py."""
+        if not self.settings["counted"] and await asyncio.to_thread(counter.count, self.device["id"]):
+            self.settings["counted"] = True
+            self._save()
+        version = getattr(decky, "DECKY_PLUGIN_VERSION", "?")
+        if self.settings["counted_version"] != version and await asyncio.to_thread(counter.count, self.device["id"], version):
+            self.settings["counted_version"] = version
+            self._save()
 
     def _look_for_new_apps(self):
         """Offers one of our apps as soon as its first real version is on GitHub."""

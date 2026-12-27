@@ -860,7 +860,7 @@ export const zh: Strings = {
     mattersHot: "太热时提醒你，电池快没电时帮你保存游戏。",
     sister: "一起用更好",
     contact: "想要什么新功能？写信给我：",
-    count: "根据大家的反馈，AI 会继续尽量少用；而我的时间有限，所以会专注于大家用得最多的设备。为此，每次安装时会把你的设备型号发送给 GitHub 一次，方便我改进对这些设备的兼容性。只发送设备型号，别的都不发送：没有姓名，没有账号，也没有序列号。",
+    count: "根据大家的反馈，AI 会继续尽量少用；而我的时间有限，所以会专注于大家用得最多的设备。为此，每次安装时和每次更新后，会把你的设备型号和应用版本发送给 GitHub 一次，方便我改进对这些设备的兼容性。只发送这两项，别的都不发送：没有姓名，没有账号，也没有序列号。",
     translated: "由电脑翻译。哪里读着奇怪？请在 GitHub 上告诉我们。",
     thanks: "免费开源，BSD 三条款许可证。参考了 marcodifatta 的 Legion of Fans、Aarron Lee 的 SimpleDeckyTDP 和 Rayek 的 Legion Go 2 Companion 的想法和代码，以及 Decky Ally Companion 的作者在自己掌机上测得的数据。不是 Valve 或任何掌机厂商的产品。",
   },

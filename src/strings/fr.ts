@@ -861,7 +861,7 @@ export const fr: Strings = {
     mattersHot: "Te prévient quand ça chauffe, et t'aide à sauvegarder ta partie quand la batterie est presque vide.",
     sister: "Faites pour aller ensemble",
     contact: "Tu aimerais une fonction ? Écris-moi :",
-    count: "D'après vos retours, l'IA continuera d'être utilisée le moins possible et, comme mon temps est limité, je me concentre sur les appareils les plus utilisés. Pour m'y aider, le modèle de ton appareil sera envoyé à GitHub une fois par installation, afin que je puisse améliorer la compatibilité avec ces appareils. Seul le modèle est envoyé et rien d'autre : ni nom, ni compte, ni numéro de série.",
+    count: "D'après vos retours, l'IA continuera d'être utilisée le moins possible et, comme mon temps est limité, je me concentre sur les appareils les plus utilisés. Pour m'y aider, le modèle de ton appareil et la version de l'app seront envoyés à GitHub une fois par installation et après chaque mise à jour, afin que je puisse améliorer la compatibilité avec ces appareils. Seules ces deux informations sont envoyées et rien d'autre : ni nom, ni compte, ni numéro de série.",
     translated: "Traduit par un ordinateur. Quelque chose sonne bizarre ? Dis-le-nous sur GitHub.",
     thanks: "Gratuit et open source, licence BSD à 3 clauses. S'appuie sur des idées et du code de Legion of Fans de marcodifatta, de SimpleDeckyTDP d'Aarron Lee et de Legion Go 2 Companion de Rayek, et sur ce qui a été mesuré pour Decky Ally Companion sur de vraies consoles. N'est pas faite par Valve ni par le fabricant d'une console.",
   },

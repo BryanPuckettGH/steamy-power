@@ -262,16 +262,21 @@ def test_a_charger_that_is_slowly_too_weak(world, sent):
 def test_counted_once(world, monkeypatch):
     async def go():
         w = world()
-        monkeypatch.setattr(main.counter, "count", lambda model: False)       # no internet
+        monkeypatch.setattr(main.counter, "count", lambda model, version=None: False)       # no internet
         p = await w.start()
         await w.run(main.COUNT_FIRST_S + 5)
         assert not p.settings["counted"]
-        monkeypatch.setattr(main.counter, "count", lambda model: w.counted.append(model) or True)
+        monkeypatch.setattr(main.counter, "count", lambda model, version=None: w.counted.append((model, version) if version else model) or True)
         await w.run(main.COUNT_AGAIN_S)
         await p._unload()
         p = await w.start()
         await w.run(main.COUNT_FIRST_S + 5)
-        assert w.counted == ["go1"] and p.settings["counted"]
+        assert w.counted == ["go1", ("go1", "test")] and p.settings["counted"]
+        await p._unload()
+        monkeypatch.setattr(main.decky, "DECKY_PLUGIN_VERSION", "3.8.0")       # after an update only the version
+        p = await w.start()
+        await w.run(main.COUNT_FIRST_S + 5)
+        assert w.counted[2:] == [("go1", "3.8.0")] and p.settings["counted_version"] == "3.8.0"
         await p._unload()
     asyncio.run(go())
 
@@ -283,11 +288,13 @@ def test_what_is_sent():
     def fetch(request, **kw):
         seen.append(request)
         return io.BytesIO(b"counted: go1\n")
-    assert counter.count("go1", fetch) and counter.count(None, fetch) and counter.count("somebody's own name", fetch)
+    assert counter.count("go1", fetch=fetch) and counter.count(None, fetch=fetch) and counter.count("somebody's own name", fetch=fetch)
+    assert counter.count("go1", "3.7.0", fetch) and not counter.count("go1", "?", fetch)
     ends = [r.full_url.rsplit("/", 1)[1] for r in seen]
-    assert ends == ["go1.txt", "other.txt", "other.txt"]
+    assert ends == ["go1.txt", "other.txt", "other.txt", "go1-3.7.0.txt"]
+    assert seen[3].full_url.split("/")[-2] == "version-count-3.7"
     assert all(r.data is None and dict(r.header_items()) == {"User-agent": "Steamy Power"} for r in seen)
 
     def offline(request, **kw):
         raise OSError
-    assert not counter.count("go1", offline)
+    assert not counter.count("go1", fetch=offline)
