@@ -240,4 +240,5 @@ def test_no_update_in_the_middle_of_a_test(battery, cooling, off_at):
     import main
     p = main.Plugin()
     p.bt, p.ct, p._off_at = types.SimpleNamespace(running=battery), types.SimpleNamespace(running=cooling), off_at
+    p.tune = types.SimpleNamespace(running=False)
     assert asyncio.run(p.download_update()) == {"error": "testing"}

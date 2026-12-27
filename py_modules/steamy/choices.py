@@ -6,13 +6,14 @@ edited in the same way as those that are.
 """
 
 from .fan import CUSTOM, PRESETS, sanitize_steps
+from .fantune import TUNED
 from .power import CPU_MODES, GPU_MODES, POWER, fan_for, nearest
 
 # "battery" also holds the choices for a low battery, and "charger" those for a high one.
 SOURCES = ("battery", "charger")
 SWITCHES = ("same", "charger", "level")   # what decides between them
 POWER_OWNERS = ("steamos", "app")
-FAN_CHOICES = tuple(PRESETS) + (CUSTOM,)
+FAN_CHOICES = tuple(PRESETS) + (CUSTOM, TUNED)
 CONTROLS = ("together", "separate", "off")
 # A fresh install changes nothing: every control starts off.
 EMPTY = {
@@ -61,10 +62,12 @@ class Choices:
     """`game` is the running game's key, or None. `in_force` gives the values the
     device uses now: a new profile starts from those, so switching something on
     changes nothing by itself. `fan_follows`: "together" also sets the fan. Without
-    it, the maker's mode that comes with a choice decides about the fan."""
+    it, the maker's mode that comes with a choice decides about the fan. `tuned`: there are fan
+    speeds made for this handheld, see fantune.py. `tuned_on`: "together" uses them for every choice."""
 
-    def __init__(self, data, game=None, in_force=dict, fan_follows=True):
+    def __init__(self, data, game=None, in_force=dict, fan_follows=True, tuned=False, tuned_on=False):
         self.data, self.game, self.in_force, self.fan_follows = data, game, in_force, fan_follows
+        self.tuned, self.tuned_on = tuned, tuned and tuned_on
 
     def __getitem__(self, name):
         return self.data[name]
@@ -94,8 +97,9 @@ class Choices:
     def fan(self):
         own = self["profiles"].get(self.game) or {}
         if self["power_owner"] == "app" and self["sync_fan"]:
-            return fan_for(self.power(), self.profile()[1]["tdp"])
-        return own["fan"] if own.get("fan") in FAN_CHOICES else self["preset"]
+            return TUNED if self.tuned_on else fan_for(self.power(), self.profile()[1]["tdp"])
+        fan = own["fan"] if own.get("fan") in FAN_CHOICES else self["preset"]
+        return "balanced" if fan == TUNED and not self.tuned else fan
 
     def game_mode(self):
         """The row to mark on the main screen, or None for a mix of settings."""

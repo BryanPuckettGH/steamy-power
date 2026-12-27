@@ -101,6 +101,16 @@ Drag the fan speed for each temperature, or change it with the controller. From 
 
 <img src="docs/images/curve.png" width="560" alt="The window for your own fan speeds">
 
+### A fan profile made for your own handheld
+
+On the original Legion Go, press **Make my own fan profile**. A test of about 5 minutes, 8 at most, finds out how much fan **your own device needs in your own environment**:
+
+1. Hold it exactly how you normally play, and press Start. If your hands or a case usually cover the vents, keep them covered.
+2. It begins with no load, then adds a light, a medium and a heavy one. At each step the fan goes up or down until the heat holds steady.
+3. You see the temperature and fan speed for each load. Press **Use it**, and all choices use that fan.
+
+Full power is more than the test can measure, so there the fan gets faster to be safe. The test stops if it gets too hot, a game starts, or the charger goes in or out, and your settings come back. It has only been tried on a pretend Legion Go so far.
+
 ### The fan test
 
 New, and still being tried out. On a Steam Deck, a Legion Go 2 or a Legion Go S nobody can promise that the fan listens to an app. So the app finds out, when you press **Test the fan**:
@@ -189,6 +199,7 @@ pnpm run package   # the two zips in download/
 | `py_modules/steamy/handhelds.py` | What each handheld can do, and its watts |
 | `py_modules/steamy/charging.py` | What the battery and the charger say: charging speed, the charger's watts, health |
 | `py_modules/steamy/batterytest.py` | The battery test: a steady load, what comes out of the battery, the result |
+| `py_modules/steamy/fantune.py` | The fan profile made for one handheld: the test, and how its fan speeds are worked out |
 | `py_modules/steamy/coolingtest.py` | The test for a dusty fan: what it measures, and where its limits come from |
 | `py_modules/steamy/power.py` | Watts, power modes, graphics, processor, charge limit, putting everything back |
 | `py_modules/steamy/fan.py` | The Legion Go's fan: control, speed check, recovery |

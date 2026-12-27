@@ -1,5 +1,15 @@
 [
   {
+    "version": "3.7.0",
+    "date": "2026-12-27",
+    "changes": [
+      "New for the original Legion Go: make your own fan profile. A test of about 5 minutes finds out how much fan your own handheld needs, in the place where you play. The button is under the choices at the top.",
+      "Hold it exactly how you normally play, also if that covers the vents, and press Start. It begins with no load and adds more in three steps. At each step it turns the fan up or down until the heat holds steady, and remembers how much fan that took.",
+      "Then press Use it. With fan and power together, all your choices use it. With them separate, it is one of the fan choices. You can stop using it at any time.",
+      "Above the load that was tested, the fan gets faster to be safe, and from 90°C it always runs at 100%, as before."
+    ]
+  },
+  {
     "version": "3.6.0",
     "date": "2026-12-27",
     "changes": [

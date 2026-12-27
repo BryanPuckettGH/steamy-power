@@ -16,6 +16,7 @@ import { api, type Source, type State } from "./api";
 import { CurveChart } from "./charts";
 import { openCurve } from "./curve";
 import { FanTestButton } from "./fantest";
+import { TuneButton } from "./fantune";
 import { openKid } from "./kid";
 import { controls, easedSays, fanMissing, fanOnTop, fans as fansFor, gameModes, pair, powerProblem, powers as powersFor, sourceAbout, sourceName, streamSwitch, timeLeft, weakCharger } from "./say";
 import { T } from "./strings";
@@ -136,6 +137,7 @@ export function MainChoice({ state, act, refresh }: { state: State; act: Act; re
       </Row>
       {control === "together" && <GameChoice state={state} act={act} />}
       {control === "separate" && <SeparateChoices state={state} act={act} refresh={refresh} />}
+      {control !== "off" && <TuneButton state={state} />}
       {problem && (
         <Note warn>
           {problem.text} {problem.detail}

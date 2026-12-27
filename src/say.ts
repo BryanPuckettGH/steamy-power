@@ -75,7 +75,8 @@ export function controls(s: State): [id: Control, name: string, about: string][]
 const DOTS: [Preset, string][] = [["indie", "#4c8dff"], ["middle", "#ffffff"], ["aaa", "#ff4d4d"], ["full", "#b06cff"]];
 export function gameModes(s: State): [id: Preset, color: string, about: string][] {
   const about = s.can.fan === "chip" ? T.modes.withFan : T.modes.without;
-  return DOTS.filter(([id]) => id !== "full" || s.can.full).map(([id, color]) => [id, color, list(about[id][0], watts(s, id), about[id][1])]);
+  const tuned = s.can.fan === "chip" && s.settings.tuned_on && s.fan_tune?.result;      // one fan for every choice
+  return DOTS.filter(([id]) => id !== "full" || s.can.full).map(([id, color]) => [id, color, list(tuned ? T.fanTune.fan : about[id][0], watts(s, id), about[id][1])]);
 }
 
 /** What is in use for a while instead of somebody's own choice, and why. */
@@ -92,9 +93,10 @@ export function fans(s: State): Named {
   const { names: N, about: A } = T.fan;
   const device = A.device(me(s), s.handheld.maker);
   const custom: [string, string] = [N.custom, A.custom];
+  const tuned: Named = s.fan_tune?.result ? { tuned: [T.fanTune.name, T.fanTune.about] } : {};
   return s.can.fan === "curve"
     ? { device: [N.device, all(device, A.quietest)], balanced: [N.cooler, A.cooler], loud: [N.coolest, A.coolest], custom }
-    : { quiet: [N.quiet, A.quiet], balanced: [N.balanced, A.balanced], loud: [N.loud, A.loud], custom, device: [N.device, device] };
+    : { ...tuned, quiet: [N.quiet, A.quiet], balanced: [N.balanced, A.balanced], loud: [N.loud, A.loud], custom, device: [N.device, device] };
 }
 
 export const curveGuard = (t: number, s: State) => (s.fan.never_slower ? T.curve.guardNever(s.handheld.maker) : s.fan.least_hot ? T.curve.guardLeast(t, s.fan.least_hot) : T.curve.guard(t));

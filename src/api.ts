@@ -44,6 +44,7 @@ export type Settings = {
   battery_warning_pause: boolean;
   charger_notice: boolean;
   stream_notice: boolean;
+  tuned_on: boolean;       // see fantune.py
   save_dim: boolean;
   save_wifi: boolean;
   save_bluetooth: boolean;
@@ -178,6 +179,7 @@ export type State = {
   charging: { plugged: boolean; watts: Num; deal: { kind: "pd" | "usb"; watts: Num } | null; why: string | null; needs: number };
   health: { percent: Num; full_wh: Num; new_wh: Num; cycles: Num };
   battery_test: BatteryTest;
+  fan_tune: FanTune | null;      // null: not on this handheld
   cooling_test: CoolingTest | null;      // null: not on this handheld
   sensors: {
     cpu_c?: Num;
@@ -273,6 +275,21 @@ export type CoolingTest = {
   result: CoolingResult | null;
 };
 
+/** Fan speeds made for this handheld, see fantune.py. `fan` in percent. */
+export type TunedFan = { steps: number[]; points: { watts: number; temp: number; fan: number }[]; hot: boolean; at: number };
+export type FanTune = {
+  part: "rest" | "light" | "medium" | "heavy" | null;
+  last: string | null;      // how the newest one ended, since the app started
+  points: TunedFan["points"];      // while it runs: what is known so far
+  done: number;
+  fan: Num;
+  goal: Num;
+  ready: Record<string, boolean>;
+  busy: boolean;
+  result: TunedFan | null;
+  used: boolean;
+};
+
 /** Our other apps. */
 export type Other = "glowy" | "remappy";
 
@@ -327,6 +344,9 @@ export const api = {
   batteryTestSeen: callable<[], boolean>("battery_test_seen"),
   stopBatteryTest: callable<[], boolean>("stop_battery_test"),
   batteryTestTimers: callable<[timers: Timers | null, keep: boolean], { awake: boolean; timers: Timers | null }>("battery_test_timers"),
+  startFanTune: callable<[], string | false>("start_fan_tune"),
+  stopFanTune: callable<[], boolean>("stop_fan_tune"),
+  useTuned: callable<[yes: boolean, source: Source], boolean>("use_tuned"),
   startCoolingTest: callable<[], string | false>("start_cooling_test"),
   stopCoolingTest: callable<[], boolean>("stop_cooling_test"),
   coolingCleaned: callable<[yes: boolean], boolean>("cooling_cleaned"),

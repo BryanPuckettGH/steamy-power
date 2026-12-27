@@ -86,6 +86,7 @@ export function CurveChart(props: {
   steps: number[];
   temp: number | null | undefined;
   duty: number | null | undefined;
+  fahrenheit?: boolean;      // a second line below the temperatures
 }) {
   const H = 90;
   const top = 6;
@@ -100,7 +101,7 @@ export function CurveChart(props: {
     `${x(tMax)},${y(100)}`,
   ].join(" ");
   return (
-    <svg width="100%" viewBox={`0 0 ${W} ${H + 16}`} style={{ display: "block" }}>
+    <svg width="100%" viewBox={`0 0 ${W} ${H + (props.fahrenheit ? 30 : 16)}`} style={{ display: "block" }}>
       {[0, 50, 100].map((d) => (
         <g key={d}>
           <line x1={LEFT} x2={W} y1={y(d)} y2={y(d)} stroke="rgba(255,255,255,0.07)" />
@@ -124,8 +125,12 @@ export function CurveChart(props: {
         </>
       )}
       {props.stepTemps.map((t) => (
-        <text key={t} x={x(t)} y={H + 13} textAnchor="middle" fontSize={10} fill={TEXT_FAINT}>{t}°</text>
+        <text key={t} x={x(t)} y={H + 13} textAnchor="middle" fontSize={10} fill={TEXT_FAINT}>{t}°{props.fahrenheit && "C"}</text>
       ))}
+      {props.fahrenheit &&
+        props.stepTemps.map((t) => (
+          <text key={t} x={x(t)} y={H + 26} textAnchor="middle" fontSize={10} fill={TEXT_FAINT}>{Math.round(t * 1.8 + 32)}°F</text>
+        ))}
     </svg>
   );
 }

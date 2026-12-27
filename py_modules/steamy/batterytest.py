@@ -70,9 +70,9 @@ class Load:
                 hashlib.sha256(block).digest()
             stop.wait(max(0.005, self.BEAT_S - (time.perf_counter() - begin)))
 
-    def steer(self, watts, hot, target=TARGET_W):
-        """Slowly, because the battery's number can be seconds old."""
-        step = -0.05 if hot else max(-0.02, min(0.02, 0.04 * (target - watts) / target))
+    def steer(self, watts, hot, target=TARGET_W, pace=1):
+        """Slowly, because the battery's number can be seconds old. `pace`: for a number that is not."""
+        step = -0.05 if hot else pace * max(-0.02, min(0.02, 0.04 * (target - watts) / target))
         self.share = max(0.0, min(1.0, self.share + step))
 
 

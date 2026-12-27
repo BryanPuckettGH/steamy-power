@@ -17,7 +17,7 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, streaming, system, update
+from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, fantune, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, streaming, system, update
 from steamy.backups import Backups
 from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, easing, situation
 from steamy.curvefan import SLOWEST, CurveFan
@@ -197,6 +197,7 @@ class Plugin:
         await self._warning_over()      # what a crash may have left behind
         self.bt = batterytest.BatteryTest(self.sys, RUNTIME, decky.logger.error)
         self.ct = coolingtest.CoolingTest(RUNTIME, batterytest.Load(), decky.logger.error)
+        self.tune = fantune.FanTune(batterytest.Load())
         self.saver = Saver(self.sys, os.path.join(RUNTIME, "battery-saver.json"), decky.logger.error)
         self.sensors, self.history = {}, deque(maxlen=300)
         self.rpm = None
@@ -281,7 +282,7 @@ class Plugin:
         if s["handheld"] is not None:
             for data in filter(None, s["sets"].values()):
                 Choices(data, None, self.power.current_profile, self.hand.fan_follows).set_control("off")
-            s.update(works=None, fan_needs_custom=False)
+            s.update(works=None, fan_needs_custom=False, tuned=None, tuned_on=False)
         s["handheld"] = now
         self._save()
 
@@ -314,6 +315,7 @@ class Plugin:
         await self._warning_over()        # before anything else: a game must never stay frozen
         self.bt.end("interrupted")
         self.ct.end("interrupted")
+        self.tune.end("interrupted")
         await self._stop_diagnosis()
         if self.fan_ok:
             self.fan.release()
@@ -369,20 +371,36 @@ class Plugin:
         return sets[source] or sets[SOURCES[source == SOURCES[0]]] or EMPTY
 
     def _choices(self, data):
-        return Choices(data, self._game_key(), self.power.current_profile, self.hand.fan_follows)
+        return Choices(data, self._game_key(), self.power.current_profile, self.hand.fan_follows, self._has_tuned(),
+                       self.settings["tuned_on"])
+
+    def _for_now(self, data, tuned=True):
+        """Instead of somebody's own choices. A test never uses the speeds made for this handheld, or
+        one before and one after they were made could not be compared."""
+        return Choices(data, None, self.power.current_profile, self.hand.fan_follows, tuned and self._has_tuned(),
+                       self.settings["tuned_on"])
+
+    def _has_tuned(self):
+        return self.settings["tuned"] is not None and self.device["id"] in fantune.MODELS and self.hand.fan == "chip"
+
+    @property
+    def measuring(self):
+        """One of the two tests that hold the fan and the power for some minutes."""
+        return self.ct.running or self.tune.running
 
     @property
     def now(self):
         """The choices in use."""
         if self.ct.running:
-            return Choices({**easing(coolingtest.CHOICE), "sync_fan": False, "preset": CUSTOM, "steps": coolingtest.STEPS},
-                           None, self.power.current_profile, self.hand.fan_follows)
+            return self._for_now({**easing(coolingtest.CHOICE), "sync_fan": False, "preset": CUSTOM, "steps": coolingtest.STEPS}, False)
+        if self.tune.running:
+            return self._for_now({**easing(fantune.CHOICE), "sync_fan": False, "preset": CUSTOM, "steps": self.tune.steps()}, False)
         if self.bt.running:
-            return Choices(easing(batterytest.CHOICE), None, self.power.current_profile, self.hand.fan_follows)
+            return self._for_now(easing(batterytest.CHOICE), False)
         if self.saving:
-            return Choices(SAVING, None, self.power.current_profile, self.hand.fan_follows)
+            return self._for_now(SAVING)
         if self.eased:
-            return Choices(easing(self.eased), None, self.power.current_profile, self.hand.fan_follows)
+            return self._for_now(easing(self.eased))
         return self._choices(self._data(self._which(None)))
 
     def _which(self, source):
@@ -398,7 +416,7 @@ class Plugin:
         await self._stop_diagnosis()
         if self.bt.running:
             await self._end_test("changed")
-        await self._end_cooling("changed")
+        await self._end_measuring("changed")
         before, source = self.now, self._which(source)
         data = copy.deepcopy(self._data(source))
         if change(self._choices(data)) is False:
@@ -417,7 +435,7 @@ class Plugin:
         return True
 
     def _in_use(self, source):
-        return not self.saving and not self.eased and not self.bt.running and not self.ct.running and self._data(source) is self._data(self._which(None))
+        return not self.saving and not self.eased and not self.bt.running and not self.measuring and self._data(source) is self._data(self._which(None))
 
     async def _hand_over(self, before):
         """After other choices came into use. `before` are the ones until now. Parts we
@@ -494,6 +512,8 @@ class Plugin:
         return 100 if temp is None else interp(steps, temp)
 
     def _speeds(self, choice):
+        if choice == fantune.TUNED:
+            return self.settings["tuned"]["steps"]
         return {**PRESETS, **getattr(self.fan, "presets", {})}[choice]
 
     async def _fan_loop(self):
@@ -518,6 +538,7 @@ class Plugin:
                 await self._watch_test(now, s)
                 await self._watch_off(now, s)
                 await self._watch_cooling(now, s)
+                await self._watch_tune(now, s)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
                 self._watch_noise(now, temp, s)
@@ -679,7 +700,7 @@ class Plugin:
         source, saving = situation((self.source, self.saving or self.saving_stopped), self.settings, plugged, percent)
         if not saving:
             self.saving_stopped = False
-        saving = saving and not self.saving_stopped and not self.bt.running and not self.ct.running
+        saving = saving and not self.saving_stopped and not self.bt.running and not self.measuring
         if (source, saving) == (self.source, self.saving):
             self._switch_since = None
             return
@@ -868,7 +889,7 @@ class Plugin:
         s = self.sensors
         if not self.supported or s.get("battery_w") is None or s.get("battery_pct") is None:
             return "unreadable"
-        return "busy" if self._diagnosing() or self.bt.state or self.ct.running else None
+        return "busy" if self._diagnosing() or self.bt.state or self.measuring else None
 
     @setting
     async def prepare_battery_test(self):
@@ -911,7 +932,7 @@ class Plugin:
         if keep:
             clean = timers and {str(k): int(v) for k, v in timers.items() if isinstance(v, int) and v > 0}
             await asyncio.to_thread(self.bt.keep_timers, clean or None)
-        return {"awake": self.bt.running or self.ct.running, "timers": self.bt.timers}
+        return {"awake": self.bt.running or self.measuring, "timers": self.bt.timers}
 
     # ------------------------------------------------------------ cooling test
     def _can_cool(self):
@@ -931,24 +952,30 @@ class Plugin:
         found = self.ct.results[-1] if not self.ct.running and self.ct.last["result"] else {}
         self._event("cooling_test", now=news, **{k: v for k, v in found.items() if k not in ("at", "reason")})
         if not self.ct.running:
-            if self.settings["fan_needs_custom"] != self._needed_custom:      # found out in a mode the owner may never use
-                self.settings["fan_needs_custom"] = self._needed_custom
-                self._save()
-            # Not awaited: handing back the power is slow, and this can be the fan loop.
-            self.tasks.append(asyncio.get_running_loop().create_task(self._hand_over(before)))
+            self._measured(before)
         await decky.emit("cooling_test", news)
 
-    async def _end_cooling(self, why):
+    def _measured(self, before):
+        """One of the two tests is over: the own choices are in use again."""
+        if self.settings["fan_needs_custom"] != self._needed_custom:      # found out in a mode the owner may never use
+            self.settings["fan_needs_custom"] = self._needed_custom
+            self._save()
+        # Not awaited: handing back the power is slow, and this can be the fan loop.
+        self.tasks.append(asyncio.get_running_loop().create_task(self._hand_over(before)))
+
+    async def _end_measuring(self, why):
+        before = self.now
         if self.ct.running:
-            before = self.now
             await self._cooling_news(self.ct.end(why), before)
+        if self.tune.running:
+            await self._tune_news(self.tune.end(why), before)
 
     @setting
     async def start_cooling_test(self):
         """"started", or why not."""
         if not self._can_cool():
             return "unavailable"
-        if self._diagnosing() or self.bt.state or self.ct.running:
+        if self._diagnosing() or self.bt.state or self.measuring:
             return "busy"
         if not all(coolingtest.ready(self.sensors, self.game["appid"]).values()):
             return "not_ready"
@@ -962,7 +989,8 @@ class Plugin:
 
     async def stop_cooling_test(self):
         """Also with Kid Mode, like the battery test."""
-        await self._end_cooling("cancelled")
+        if self.ct.running:
+            await self._end_measuring("cancelled")
         return True
 
     @setting
@@ -974,7 +1002,77 @@ class Plugin:
         if not self._can_cool() and not self.ct.running:
             return None
         return {**self.ct.view(time.monotonic()), "ready": coolingtest.ready(self.sensors, self.game["appid"]),
-                "busy": bool(self._diagnosing() or self.bt.state)}
+                "busy": bool(self._diagnosing() or self.bt.state or self.tune.running)}
+
+    # ------------------------------------------------------------ fan speeds made for this handheld
+    def _can_tune(self):
+        return (self.supported and self.device["id"] in fantune.MODELS and self.hand.fan == "chip" and self.fan_ok
+                and self.power.takes_watts() and self.rpm is not None and self.sensors.get("apu_w") is not None)
+
+    async def _watch_tune(self, now, s):
+        if not self.tune.running:
+            return
+        before = self.now
+        news = self.tune.look(now, s, self.rpm, bool(self.game["appid"]), self.fan.gave_up is not None)
+        if news:
+            await self._tune_news(news, before)
+
+    async def _tune_news(self, news, before):
+        found = self.tune.result if news == "finished" else None
+        self._event("fan_tune", now=news, **({k: found[k] for k in ("steps", "points", "hot")} if found else {}))
+        if found:
+            self.settings["tuned"] = found
+            self._save()
+        if not self.tune.running:
+            self._measured(before)
+        await decky.emit("fan_tune", news)
+
+    @setting
+    async def start_fan_tune(self):
+        """"started", or why not."""
+        if not self._can_tune():
+            return "unavailable"
+        if self._diagnosing() or self.bt.state or self.measuring:
+            return "busy"
+        if not all(fantune.ready(self.sensors, self.game["appid"]).values()):
+            return "not_ready"
+        before, self._needed_custom = self.now, self.settings["fan_needs_custom"]
+        self._off_at = None
+        self.tune.begin(time.monotonic(), self.sensors["ac_online"])
+        self._event("fan_tune", now="started")
+        await decky.emit("fan_tune", "started")
+        await self._hand_over(before)
+        return "started"
+
+    async def stop_fan_tune(self):
+        """Also with Kid Mode, like the battery test."""
+        if self.tune.running:
+            await self._end_measuring("cancelled")
+        return True
+
+    @setting
+    async def use_tuned(self, yes: bool, source=None):
+        """With fan and power together, it counts for every choice there. Otherwise it is
+        picked like any other fan speed."""
+        if yes and not self._has_tuned() or self.measuring:
+            return False
+        before = self.now
+        self.settings["tuned_on"] = bool(yes)
+        self._save()
+        self._event("tuned", on=bool(yes))
+        shown = self._choices(self._data(self._which(source)))
+        if shown.control() != "together" and (yes or shown.fan() == fantune.TUNED):
+            return await self.set_fan_preset(fantune.TUNED if yes else "balanced", source)
+        await self._hand_over(before)
+        return True
+
+    def _tune_view(self, shown):
+        """None where it can't be done."""
+        if not self._can_tune() and not self.tune.running:
+            return None
+        return {**self.tune.view(time.monotonic()), "ready": fantune.ready(self.sensors, self.game["appid"]),
+                "busy": bool(self._diagnosing() or self.bt.state or self.ct.running), "result": self.settings["tuned"],
+                "used": shown.drives_fan() and shown.fan() == fantune.TUNED}
 
     def _promise(self):
         """What the USB-C port says. Without a charger only if it has changed since we look, because
@@ -1052,7 +1150,7 @@ class Plugin:
     def _stream_offer(self):
         """The lowest choice, unless that or something lower is in use already."""
         if (not self.stream.on or not self.supported or self.saving or self.eased or self._diagnosing()
-                or self.bt.state or self.ct.running or not self.power.works()):
+                or self.bt.state or self.measuring or not self.power.works()):
             return None
         now, watts = self.now, self._watts_of("indie")
         power = self._row(now) if now["power_owner"] == "app" else None
@@ -1309,7 +1407,7 @@ class Plugin:
                     key, prof = self.now.profile()
                     prof = dict(prof)
                     self._power_target(prof)
-                if self._enabled("tdp") and "mode" not in prof and self.settings["heat_cap_enabled"] and not self.ct.running:
+                if self._enabled("tdp") and "mode" not in prof and self.settings["heat_cap_enabled"] and not self.measuring:
                     cap = self.heat.tick(now, self.sensors.get("control_temp"), self.settings["heat_cap_temp"],
                                          self.settings["heat_cap_minutes"] * 60, prof["tdp"])
                     prof["tdp"] = prof["tdp"] if cap is None else min(prof["tdp"], cap)
@@ -1405,7 +1503,7 @@ class Plugin:
         if self.woke_at is not None and now - self.woke_at < 5:
             return   # Steam and our own clock both noticed the same wake-up
         self.woke_at, self._off_at = now, None
-        await self._end_cooling("slept")
+        await self._end_measuring("slept")
         self.low.woke()
         if self.fan_test and self.fan_test.running:
             self.fan_test.stop = "sleep"      # it puts the fan back first
@@ -1527,14 +1625,14 @@ class Plugin:
             "battery": {"minutes_left": self._minutes_left(), "weak_charger": self.weak_charger},
             "charging": self._charging(), "health": self._health(), "eased": self.eased,
             "eased_for": self.eased_for if self.eased else None, "stream": {"on": self.stream.on, "offer": self._stream_offer()},
-            "battery_test": self._battery_view(), "cooling_test": self._cooling_view(),
+            "battery_test": self._battery_view(), "cooling_test": self._cooling_view(), "fan_tune": self._tune_view(shown),
             "sensors": self.sensors, "rpm": self.rpm, "mode": self._mode,
             "mode_change": None if self.mode_change is None else {
                 "was": self.mode_change["was"], "by_plugin": self.mode_change["by_plugin"],
                 "ago": round(time.monotonic() - self.mode_change["at"])},
             "chip_states": {k: v["when"] for k, v in self.states.data.items()},
             "fan": {**self.fan.view(), "choice": shown.fan(), "guard_temp": GUARD_C, "auto_quieter": self.auto_quieter,
-                    "step_temps": STEP_TEMPS, "presets": {k: self._speeds(k) for k in PRESETS},
+                    "step_temps": STEP_TEMPS, "presets": {k: self._speeds(k) for k in (*PRESETS, *([fantune.TUNED] if self._has_tuned() else []))},
                     "modes": {}},   # only for the page of version 1.6.0, see gpu_modes
             "power": {
                 "status": self.power_status, "ready": self.power.ready(),
@@ -1755,7 +1853,7 @@ class Plugin:
             return "locked"
         if not self.ec_ok:
             return "unavailable"
-        if self._diagnosing() or self.bt.running or self.ct.running:
+        if self._diagnosing() or self.bt.running or self.measuring:
             return "running"
         if self.game["appid"]:
             return "game"
@@ -1828,7 +1926,7 @@ class Plugin:
     @setting
     async def start_fan_test(self):
         """"started", or why not."""
-        why = "unavailable" if not self.ways else "running" if self._diagnosing() or self.bt.running or self.ct.running else self._test_blocked()
+        why = "unavailable" if not self.ways else "running" if self._diagnosing() or self.bt.running or self.measuring else self._test_blocked()
         if why:
             return why
         testers = [fantest.tester(way, fantest.make(way, self.sys, self._in_use_file(), self._event, self.info["model"]))
@@ -1990,7 +2088,7 @@ class Plugin:
         await self._stop_diagnosis()
         before = self.now
         # Whether the fan needs Custom mode was found out on the other device, if it was another one.
-        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted")}
+        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted", "tuned", "tuned_on")}
         self.settings = {**cfg.clean(found), "fan_needs_custom": bool(own["fan_proof"] and own["fan_proof"]["custom"]),
                          "charge_once": False, **own}
         self.saving_stopped = False
@@ -2042,7 +2140,7 @@ class Plugin:
 
     async def download_update(self):
         """Downloads and checks the new version. Decky does the installing."""
-        if self.bt.running or self.ct.running or self._off_at is not None:
+        if self.bt.running or self.measuring or self._off_at is not None:
             return {"error": "testing"}      # the update would end the test
         try:
             r = await asyncio.to_thread(update.download, RUNTIME, getattr(decky, "DECKY_PLUGIN_VERSION", "?"), decky_name())
@@ -2084,6 +2182,7 @@ class Plugin:
             "charging": self._charging(), "battery health": self._health(),
             "battery tests": [", ".join(f"{k} {v}" for k, v in r.items() if k != "at") for r in self.bt.results] or "none",
             "cooling tests": [", ".join(f"{k} {v}" for k, v in r.items() if k != "at") for r in self.ct.results] or "none",
+            "fan made for this one": {**self.settings["tuned"], "on": self.settings["tuned_on"]} if self.settings["tuned"] else "none",
             "fan": {**self.fan.view(), "choice": self.now.fan(), "stands still": self.fan_stopped,
                     "switch": ec and ec.switch(), "table": ec and ec.table(),
                     "full_speed_override": ec and ec.full_speed(), "chip_temps": ec and ec.chip_temps(),

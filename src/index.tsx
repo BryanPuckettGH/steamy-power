@@ -9,6 +9,7 @@ import { letGo, syncAwake } from "./awake";
 import { closeBattery, openBattery, testNews } from "./batterypage";
 import { MainChoice, SourceChoice } from "./choices";
 import { closeCooling, coolingNews } from "./coolingtest";
+import { closeTune, tuneNews } from "./fantune";
 import { CoffeeCard } from "./coffee";
 import { Hero } from "./hero";
 import { KidBanner, openKid } from "./kid";
@@ -31,7 +32,7 @@ const OLD_NAME = "Steamy Legion";
 let greeted = false;   // once per start of Steam, also when somebody left the window without an answer
 
 /** An update would end a test, and its result opens a window of its own. */
-const testing = ({ battery_test: b, cooling_test: c }: State) => b.unseen || b.state !== null || b.off_s != null || !!c?.part;
+const testing = ({ battery_test: b, cooling_test: c, fan_tune: f }: State) => b.unseen || b.state !== null || b.off_s != null || !!c?.part || !!f?.part;
 
 function Content() {
   const [state, setState] = useState<State | null>(null);
@@ -249,6 +250,9 @@ export default definePlugin(() => {
   const onCooling = addEventListener<[news: string]>("cooling_test", (news) => {
     coolingNews(news, (body) => toaster.toast({ title: T.coolingTest.title, body, icon, duration: 15000 }));
   });
+  const onTune = addEventListener<[news: string]>("fan_tune", (news) => {
+    tuneNews(news, (body) => toaster.toast({ title: T.fanTune.title, body, icon, duration: 15000 }));
+  });
   const awakeTimer = setTimeout(syncAwake, 5000);      // a test may have ended while Steam was closed
   const onSaving = addEventListener<[percent: number]>("saving_started", (percent) => {
     toaster.toast({ title: T.toast.savingTitle(percent), body: T.toast.saving, icon, duration: 10000 });
@@ -317,6 +321,8 @@ export default definePlugin(() => {
       closeBattery();
       removeEventListener("cooling_test", onCooling);
       closeCooling();
+      removeEventListener("fan_tune", onTune);
+      closeTune();
       letGo();
       removeEventListener("fan_stopped_hot", onStopped);
       removeEventListener("fan_runs_again", onRunsAgain);
