@@ -127,6 +127,7 @@ export const es: Strings = {
     title: "¿A qué juegas?",
     savedFor: (game) => `Guardado para ${game}`,
     names: { indie: "Juegos indie", middle: "Juegos medianos", aaa: "Juegos AAA", full: "Toda la potencia", own: "Tus propios vatios" },
+    rows: { indie: "Indie, streaming, emulación ligera" },
     withFan: { indie: ["Ventilador silencioso", "la batería dura más"], middle: ["Ventilador equilibrado", ""], aaa: ["Ventilador ruidoso", ""], full: ["Ventilador ruidoso", "mejor enchufada"] },
     without: { indie: ["La batería dura más", ""], middle: ["Para casi todos los juegos", ""], aaa: ["Para juegos grandes", ""], full: ["Todo lo que tiene", "mejor enchufada"] },
     needsCustom: "En esta Legion Go el ventilador solo obedece en el modo Personalizado. Tienes los mismos vatios y el mismo ventilador, pero la luz se queda morada.",
@@ -514,6 +515,18 @@ export const es: Strings = {
     alert: "Avisarme si se calienta",
     alertHelp: "Un mensaje si sigue así de caliente 10 segundos",
     alertTemp: (t) => `Avisarme a ${t}°C`,
+  },
+
+  stream: {
+    title: "¿Juegas en streaming desde tu PC?",
+    text: "Tu PC hace el trabajo pesado, así que tu consola necesita muy poca energía. El ventilador se calma y la batería dura más.",
+    back: "Tu propia elección vuelve cuando termina el streaming.",
+    toast: "Abre Steamy Power para tener un ventilador silencioso y más batería.",
+    switchTo: (n) => `Cambiar a ${n}`,
+    eased: (n) => `${n} hasta que termine el streaming`,
+    easedWhy: "Porque estás jugando en streaming.",
+    tell: "Preguntarme al empezar un streaming",
+    tellHelp: "Una ventana que ofrece menos vatios con Steam Remote Play, Steam Link y Moonlight",
   },
 
   help: {

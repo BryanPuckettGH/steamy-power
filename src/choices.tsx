@@ -17,7 +17,7 @@ import { CurveChart } from "./charts";
 import { openCurve } from "./curve";
 import { FanTestButton } from "./fantest";
 import { openKid } from "./kid";
-import { controls, fanMissing, fanOnTop, fans as fansFor, gameModes, pair, powerProblem, powers as powersFor, sourceAbout, sourceName, timeLeft, weakCharger } from "./say";
+import { controls, easedSays, fanMissing, fanOnTop, fans as fansFor, gameModes, pair, powerProblem, powers as powersFor, sourceAbout, sourceName, streamSwitch, timeLeft, weakCharger } from "./say";
 import { T } from "./strings";
 import { ACCENT } from "./styles";
 import { openSwitch } from "./switch";
@@ -48,11 +48,21 @@ export function SourceChoice({ state, show, act }: { state: State; show: (source
       )}
       {state.eased && !saving.on && (
         <Row>
-          <div style={{ marginBottom: 8 }}>
-            <VerdictBox v={{ tone: "wait", text: T.battery.eased(T.modes.names[state.eased]), detail: T.battery.easedWhy }} />
+          <div style={{ margin: "10px 0 8px" }}>
+            <VerdictBox v={{ tone: "wait", ...easedSays(state.eased, state.eased_for) }} />
           </div>
           <ButtonItem layout="below" onClick={() => act(api.stopEasing())}>
             {T.battery.easeBack}
+          </ButtonItem>
+        </Row>
+      )}
+      {state.stream.offer && (
+        <Row>
+          <div style={{ margin: "10px 0 8px" }}>
+            <VerdictBox v={{ tone: "idle", text: T.stream.title, detail: T.stream.text }} />
+          </div>
+          <ButtonItem layout="below" onClick={() => act(api.easeStream())}>
+            {streamSwitch(state.stream.offer)}
           </ButtonItem>
         </Row>
       )}
@@ -160,7 +170,7 @@ function GameChoice({ state, act }: { state: State; act: Act }) {
             <Focusable key={id} className={`sl-mode${on ? " on" : ""}`} onActivate={pick} onClick={pick}>
               <span className="sl-dot" style={{ background: color }} />
               <span style={{ flex: 1 }}>
-                {M.names[id]}
+                {M.rows[id] ?? M.names[id]}
                 <small>
                   {text}
                   {on && game ? `. ${M.savedFor(game)}` : ""}

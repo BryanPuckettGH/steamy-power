@@ -28,6 +28,9 @@ export function BatterySection({ state, act }: { state: State; act: Act }) {
     <>
       <BatteryButton state={state} />
       <Toggle label={B.tellWeak} help={B.tellWeakHelp} on={s.charger_notice} set={(v) => act(api.setSetting("charger_notice", v, state.source.shown))} />
+      {state.can.power && (
+        <Toggle label={T.stream.tell} help={T.stream.tellHelp} on={s.stream_notice} set={(v) => act(api.setSetting("stream_notice", v, state.source.shown))} />
+      )}
       <Toggle label={B.empty} help={B.emptyHelp} on={s.battery_warning} set={(v) => act(api.setSetting("battery_warning", v, state.source.shown))} />
       {s.battery_warning && (
         <>

@@ -17,7 +17,7 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, system, update
+from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, streaming, system, update
 from steamy.backups import Backups
 from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, easing, situation
 from steamy.curvefan import SLOWEST, CurveFan
@@ -152,7 +152,10 @@ class Plugin:
         self._in_since = self._out_since = None
         self._bad_since = self._told = None
         self.losing = False           # on the charger, and the battery goes down. No reason to feel safe
-        self.eased = None             # fewer watts while a weak charger is in: the name of the choice
+        self.eased = None             # fewer watts for a while: the name of the choice
+        self.eased_for = None         # "charger" (a weak one is in) or "stream"
+        self.stream = streaming.Stream()
+        self._stream_at, self._stream_told = -1e9, False
         self._test_saved = -1e9
         self._off_at = None           # after a battery test with nobody there: when it switches off
         self._drains_since = None     # plugged in, and it goes down without a break
@@ -511,6 +514,7 @@ class Plugin:
                 await self._watch_low_battery(now, s["ac_online"] and not self.losing, s["battery_pct"])
                 await self._watch_charger(s)
                 await self._watch_weak(now, s)
+                await self._watch_stream(now, s)
                 await self._watch_test(now, s)
                 await self._watch_off(now, s)
                 await self._watch_cooling(now, s)
@@ -648,6 +652,8 @@ class Plugin:
             self._force = True        # the button changes a setting too: undo it
             self._event("button_locked", mode=mode)
             return
+        if self.eased:
+            self._ease(None)          # and so is this
         if self.saving:
             self._stop_saving()       # pressing the button is asking for more power
         source = self._which(None)
@@ -989,7 +995,7 @@ class Plugin:
             self._out_since = self._out_since or now
             if now - self._out_since >= OUT_S:
                 self._in_since = self._told = None
-                if self.eased:
+                if self.eased and self.eased_for == "charger":
                     self._ease(None)
             return
         self._out_since = None
@@ -1024,9 +1030,48 @@ class Plugin:
         found = charging.lighter(self._limit(), flow, {n: self._watts_of(n) for n in ("aaa", "middle", "indie")})
         return found and dict(zip(("name", "watts", "charges"), found))
 
-    def _ease(self, name):
+    async def _watch_stream(self, now, s):
+        """A window when a stream starts, see streaming.py. Once for each stream."""
+        if now - self._stream_at < streaming.LOOK_S:
+            return
+        self._stream_at = now
+        news = self.stream.look(now, await asyncio.to_thread(streaming.running, self.sys))
+        if news:
+            self._event("stream", now=news)
+            self._stream_told = False
+        if news == "over" and self.eased and self.eased_for == "stream":
+            self._ease(None)
+        if (not self.stream.on or self._stream_told or not self.settings["stream_notice"]
+                or self.low.state in ("due", "open")):
+            return
+        self._stream_told = True      # also when there is nothing to offer: no window in the middle of it
+        offer = self._stream_offer()
+        if offer:
+            await decky.emit("stream_notice", offer)
+
+    def _stream_offer(self):
+        """The lowest choice, unless that or something lower is in use already."""
+        if (not self.stream.on or not self.supported or self.saving or self.eased or self._diagnosing()
+                or self.bt.state or self.ct.running or not self.power.works()):
+            return None
+        now, watts = self.now, self._watts_of("indie")
+        power = self._row(now) if now["power_owner"] == "app" else None
+        if power == "indie" or power == "own" and watts and now.profile()[1]["tdp"] <= watts:
+            return None
+        return {"name": "indie", "watts": watts}
+
+    async def ease_stream(self):
+        """The button in that window. Works with Kid Mode too, like ease()."""
+        offer = self._stream_offer()
+        if not offer:
+            return False
+        self._ease(offer["name"], "stream")
+        return True
+
+    def _ease(self, name, why=None):
         before, self.eased = self.now, name
-        self._event("eased", choice=name)
+        self.eased_for = name and why
+        self._event("eased", choice=name, why=why)
         # Not awaited: handing back the power is slow, and this can be the fan loop.
         self.tasks.append(asyncio.get_running_loop().create_task(self._hand_over(before)))
 
@@ -1037,7 +1082,7 @@ class Plugin:
         if not offer:
             return False
         await self._stop_diagnosis()
-        self._ease(offer["name"])
+        self._ease(offer["name"], "charger")
         return True
 
     @setting
@@ -1481,6 +1526,7 @@ class Plugin:
                        "waiting": self.saver.waiting(self._extras())},
             "battery": {"minutes_left": self._minutes_left(), "weak_charger": self.weak_charger},
             "charging": self._charging(), "health": self._health(), "eased": self.eased,
+            "eased_for": self.eased_for if self.eased else None, "stream": {"on": self.stream.on, "offer": self._stream_offer()},
             "battery_test": self._battery_view(), "cooling_test": self._cooling_view(),
             "sensors": self.sensors, "rpm": self.rpm, "mode": self._mode,
             "mode_change": None if self.mode_change is None else {

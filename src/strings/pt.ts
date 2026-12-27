@@ -127,6 +127,7 @@ export const pt: Strings = {
     title: "O que você está jogando?",
     savedFor: (game) => `Salvo para ${game}`,
     names: { indie: "Jogos indie", middle: "Jogos médios", aaa: "Jogos AAA", full: "Potência total", own: "Seus próprios watts" },
+    rows: { indie: "Indie, streaming, emulação leve" },
     withFan: { indie: ["Ventoinha silenciosa", "a bateria dura mais"], middle: ["Ventoinha equilibrada", ""], aaa: ["Ventoinha barulhenta", ""], full: ["Ventoinha barulhenta", "melhor na tomada"] },
     without: { indie: ["A bateria dura mais", ""], middle: ["Para a maioria dos jogos", ""], aaa: ["Para jogos grandes", ""], full: ["Tudo o que ele tem", "melhor na tomada"] },
     needsCustom: "Neste Legion Go a ventoinha só obedece no modo Personalizado. Você tem os mesmos watts e a mesma ventoinha, mas a luz fica roxa.",
@@ -514,6 +515,18 @@ export const pt: Strings = {
     alert: "Me avisar quando esquentar",
     alertHelp: "Uma mensagem se continuar quente assim por 10 segundos",
     alertTemp: (t) => `Me avisar em ${t}°C`,
+  },
+
+  stream: {
+    title: "Jogando por streaming do seu PC?",
+    text: "Seu PC faz o trabalho pesado, então seu portátil precisa de pouca energia. A ventoinha fica silenciosa e a bateria dura mais.",
+    back: "Sua própria escolha volta quando o streaming terminar.",
+    toast: "Abra o Steamy Power para ter uma ventoinha silenciosa e mais bateria.",
+    switchTo: (n) => `Mudar para ${n}`,
+    eased: (n) => `${n} até o streaming terminar`,
+    easedWhy: "Porque você está jogando por streaming.",
+    tell: "Me perguntar quando eu começar um streaming",
+    tellHelp: "Uma janela que oferece menos watts com Steam Remote Play, Steam Link e Moonlight",
   },
 
   help: {

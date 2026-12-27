@@ -1,5 +1,16 @@
 [
   {
+    "version": "3.6.0",
+    "date": "2026-12-27",
+    "changes": [
+      "New: when you start streaming from your PC, a window asks if you want to switch to Indie games. Your PC does the hard work then, so your handheld can stay quiet and the battery lasts longer.",
+      "Your own choice comes back by itself when the stream ends. It asks once for each stream, and works with Steam Remote Play, the Steam Link app and Moonlight.",
+      "Don't want to be asked? Turn it off under Battery and alerts.",
+      "The first choice now says what else it is good for: Indie, streaming, low-end emulation.",
+      "Fixed: pressing the Legion button and Y while a weak charger had you on fewer watts now really switches."
+    ]
+  },
+  {
     "version": "3.5.1",
     "date": "2026-12-26",
     "changes": [

@@ -43,6 +43,7 @@ export type Settings = {
   battery_warning_level: number;
   battery_warning_pause: boolean;
   charger_notice: boolean;
+  stream_notice: boolean;
   save_dim: boolean;
   save_wifi: boolean;
   save_bluetooth: boolean;
@@ -171,7 +172,9 @@ export type State = {
   settings: Settings;
   battery: { minutes_left: Num; weak_charger: boolean };
   /** `watts`: measured, into the battery. `deal`: what the charger promised, not what flows. */
-  eased: Preset | null;     // fewer watts while a weak charger is in
+  eased: Preset | null;     // fewer watts for a while
+  eased_for: "charger" | "stream" | null;
+  stream: { on: boolean; offer: StreamOffer | null };
   charging: { plugged: boolean; watts: Num; deal: { kind: "pd" | "usb"; watts: Num } | null; why: string | null; needs: number };
   health: { percent: Num; full_wh: Num; new_wh: Num; cycles: Num };
   battery_test: BatteryTest;
@@ -231,6 +234,7 @@ export type State = {
 };
 
 /** For the window about a weak charger. `offer.charges`: the battery should fill with those watts. */
+export type StreamOffer = { name: Preset; watts: Num };
 export type ChargerNotice = State["charging"] & { percent: Num; offer: { name: Preset; watts: number; charges: boolean } | null };
 
 /** One finished battery test, see batterytest.py. `whole`, `lost` and `new_wh` in watt-hours. */
@@ -327,6 +331,7 @@ export const api = {
   stopCoolingTest: callable<[], boolean>("stop_cooling_test"),
   coolingCleaned: callable<[yes: boolean], boolean>("cooling_cleaned"),
   ease: callable<[], boolean>("ease"),
+  easeStream: callable<[], boolean>("ease_stream"),
   stopEasing: callable<[], boolean>("stop_easing"),
   tryWarning: callable<[], boolean>("try_warning"),
   onSuspend: callable<[], boolean>("on_suspend"),

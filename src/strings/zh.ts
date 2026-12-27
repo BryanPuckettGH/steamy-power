@@ -127,6 +127,7 @@ export const zh: Strings = {
     title: "你在玩什么？",
     savedFor: (game) => `已为 ${game} 保存`,
     names: { indie: "独立游戏", middle: "中型游戏", aaa: "3A 大作", full: "全部功率", own: "你自己的瓦数" },
+    rows: { indie: "独立游戏、串流、轻度模拟器" },
     withFan: { indie: ["风扇安静", "续航最长"], middle: ["风扇适中", ""], aaa: ["风扇较响", ""], full: ["风扇较响", "最好插着电"] },
     without: { indie: ["续航最长", ""], middle: ["适合大多数游戏", ""], aaa: ["适合大型游戏", ""], full: ["火力全开", "最好插着电"] },
     needsCustom: "在这台 Legion Go 上，风扇只在自定义模式下听指挥。瓦数和风扇都一样，只是灯会保持紫色。",
@@ -514,6 +515,18 @@ export const zh: Strings = {
     alert: "太热时提醒我",
     alertHelp: "这么热持续 10 秒，就会收到提醒",
     alertTemp: (t) => `到 ${t}°C 时提醒我`,
+  },
+
+  stream: {
+    title: "正在从电脑串流吗？",
+    text: "繁重的工作由电脑完成，所以掌机只需要很少的电。风扇会变安静，电池也更耐用。",
+    back: "串流结束后会恢复你自己的选择。",
+    toast: "打开 Steamy Power，让风扇更安静、电池更耐用。",
+    switchTo: (n) => `切换到${n}`,
+    eased: (n) => `${n}，直到串流结束`,
+    easedWhy: "因为你正在串流。",
+    tell: "开始串流时询问我",
+    tellHelp: "使用 Steam Remote Play、Steam Link 或 Moonlight 时，弹出一个提供更低瓦数的窗口",
   },
 
   help: {

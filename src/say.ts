@@ -1,6 +1,6 @@
 // What the panel says about the state of the handheld, and when. The words themselves
 // are in strings/, one file per language.
-import type { Diagnosis, Num, Other, Preset, Source, State } from "./api";
+import type { Diagnosis, Num, Other, Preset, Source, State, StreamOffer } from "./api";
 import { T } from "./strings";
 
 export type Verdict = { tone: "good" | "wait" | "bad" | "idle"; text: string; detail?: string };
@@ -77,6 +77,15 @@ export function gameModes(s: State): [id: Preset, color: string, about: string][
   const about = s.can.fan === "chip" ? T.modes.withFan : T.modes.without;
   return DOTS.filter(([id]) => id !== "full" || s.can.full).map(([id, color]) => [id, color, list(about[id][0], watts(s, id), about[id][1])]);
 }
+
+/** What is in use for a while instead of somebody's own choice, and why. */
+export const easedSays = (name: Preset, why: State["eased_for"]) =>
+  why === "stream"
+    ? { text: T.stream.eased(T.modes.names[name]), detail: T.stream.easedWhy }
+    : { text: T.battery.eased(T.modes.names[name]), detail: T.battery.easedWhy };
+
+export const streamSwitch = ({ name, watts: w }: StreamOffer) =>
+  w == null ? T.stream.switchTo(T.modes.names[name]) : T.battery.ease(T.modes.names[name], `${w}\u00a0W`);
 
 /** A fan that the handheld steers itself is quietest when it is left alone. */
 export function fans(s: State): Named {

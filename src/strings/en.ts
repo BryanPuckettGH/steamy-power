@@ -138,6 +138,8 @@ export const en = {
     title: "What are you playing?",
     savedFor: (game: string) => `Saved for ${game}`,
     names: { indie: "Indie games", middle: "Mid-size games", aaa: "AAA games", full: "Full power", own: "Your own wattage" } as Record<string, string>,
+    /** Where the row can say more than the name. */
+    rows: { indie: "Indie, streaming, low-end emulation" } as Record<string, string | undefined>,
     /** Before and after the watts. First where the choice also sets the fan. */
     withFan: { indie: ["Quiet fan", "longest battery"], middle: ["Balanced fan", ""], aaa: ["Loud fan", ""], full: ["Loud fan", "best plugged in"] } as Record<string, Pair>,
     without: { indie: ["Longest battery", ""], middle: ["For most games", ""], aaa: ["For big games", ""], full: ["All it has", "best plugged in"] } as Record<string, Pair>,
@@ -529,6 +531,18 @@ export const en = {
     alert: "Warn me when it is hot",
     alertHelp: "A message when it stays that hot for 10 seconds",
     alertTemp: (t: number) => `Warn me at ${t}°C`,
+  },
+
+  stream: {
+    title: "Streaming from your PC?",
+    text: "Your PC does the hard work, so your handheld needs very little power. The fan gets quiet and the battery lasts longer.",
+    back: "Your own choice comes back when the stream ends.",
+    toast: "Open Steamy Power to switch to a quiet fan and a longer battery.",
+    switchTo: (n: string) => `Switch to ${n}`,
+    eased: (n: string) => `On ${n} until the stream ends`,
+    easedWhy: "Because you are streaming.",
+    tell: "Ask me when I start streaming",
+    tellHelp: "A window that offers fewer watts for Steam Remote Play, Steam Link and Moonlight",
   },
 
   help: {

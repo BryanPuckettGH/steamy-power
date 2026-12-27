@@ -29,6 +29,7 @@ DEFAULTS = {
     "battery_warning_level": 5,
     "battery_warning_pause": True,
     "charger_notice": True,     # a window when a charger gives too little, see charging.py
+    "stream_notice": True,      # a window when a stream starts, see streaming.py
     "save_dim": False,
     "save_wifi": False,
     "save_bluetooth": False,

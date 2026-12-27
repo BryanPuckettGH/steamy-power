@@ -127,6 +127,7 @@ export const de: Strings = {
     title: "Was spielst du?",
     savedFor: (game) => `Gespeichert für ${game}`,
     names: { indie: "Indie-Spiele", middle: "Mittlere Spiele", aaa: "AAA-Spiele", full: "Volle Leistung", own: "Eigene Wattzahl" },
+    rows: { indie: "Indie, Streaming, einfache Emulation" },
     withFan: { indie: ["Leiser Lüfter", "Akku hält am längsten"], middle: ["Mittlerer Lüfter", ""], aaa: ["Lauter Lüfter", ""], full: ["Lauter Lüfter", "am besten am Ladegerät"] },
     without: { indie: ["Akku hält am längsten", ""], middle: ["Für die meisten Spiele", ""], aaa: ["Für große Spiele", ""], full: ["Alles, was geht", "am besten am Ladegerät"] },
     needsCustom: "Auf diesem Legion Go hört der Lüfter nur im Modus Benutzerdefiniert. Du bekommst dieselben Watt und denselben Lüfter, aber das Licht bleibt lila.",
@@ -514,6 +515,18 @@ export const de: Strings = {
     alert: "Warnen, wenn es heiß ist",
     alertHelp: "Eine Nachricht, wenn es 10 Sekunden so heiß bleibt",
     alertTemp: (t) => `Warnen bei ${t}°C`,
+  },
+
+  stream: {
+    title: "Streamst du von deinem PC?",
+    text: "Dein PC macht die schwere Arbeit, also braucht dein Handheld nur wenig Strom. Der Lüfter wird leise und der Akku hält länger.",
+    back: "Deine eigene Wahl kommt zurück, wenn der Stream endet.",
+    toast: "Öffne Steamy Power für einen leisen Lüfter und mehr Akku.",
+    switchTo: (n) => `Zu ${n} wechseln`,
+    eased: (n) => `${n}, bis der Stream endet`,
+    easedWhy: "Weil du gerade streamst.",
+    tell: "Beim Start eines Streams fragen",
+    tellHelp: "Ein Fenster, das weniger Watt anbietet, bei Steam Remote Play, Steam Link und Moonlight",
   },
 
   help: {

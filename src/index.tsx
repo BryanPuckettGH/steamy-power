@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FaBatteryThreeQuarters, FaChartArea, FaChevronRight, FaFan, FaSlidersH, FaStethoscope } from "react-icons/fa";
 import { version as BUILT } from "../package.json";
 import { openAbout, openWeb, OtherApps } from "./about";
-import { api, type ChargerNotice, type HistoryPoint, type Source, type State } from "./api";
+import { api, type ChargerNotice, type HistoryPoint, type Source, type State, type StreamOffer } from "./api";
 import { letGo, syncAwake } from "./awake";
 import { closeBattery, openBattery, testNews } from "./batterypage";
 import { MainChoice, SourceChoice } from "./choices";
@@ -16,6 +16,7 @@ import { SteamyLogo } from "./logo";
 import { Newcomer } from "./newcomer";
 import { closeCharger, openCharger } from "./weakcharger";
 import { canCover, closeWarning, openWarning } from "./lowbattery";
+import { closeStream, openStream } from "./stream";
 import { engineChanged } from "./power";
 import { oneName, running, useSituation } from "./rename";
 import { AdvancedSection, BatterySection, HelpSection, HistorySection } from "./sections";
@@ -217,6 +218,10 @@ export default definePlugin(() => {
     const v = chargeVerdict(notice);      // a window could lie behind the game
     if (v) toaster.toast({ title: v.text, body: v.detail, icon, duration: 15000 });
   });
+  const onStream = addEventListener<[offer: StreamOffer]>("stream_notice", (offer) => {
+    if (canCover) return openStream(offer);
+    toaster.toast({ title: T.stream.title, body: T.stream.toast, icon, duration: 15000 });
+  });
   const onSlow = addEventListener<[cure: string]>("slow_after_sleep", (cure) => {
     const { text, detail } = slowVerdict(cure);
     toaster.toast({ title: text, body: detail, icon, duration: 12000 });
@@ -317,6 +322,8 @@ export default definePlugin(() => {
       removeEventListener("fan_runs_again", onRunsAgain);
       removeEventListener("charger_notice", onWeak);
       closeCharger();
+      removeEventListener("stream_notice", onStream);
+      closeStream();
       removeEventListener("charged_once", onCharged);
       removeEventListener("fan_calmed", onCalmed);
       removeEventListener("slow_after_sleep", onSlow);
