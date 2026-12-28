@@ -44,10 +44,10 @@ export class Guard extends Component<{ children: ReactNode; instead?: ReactNode 
 async function openReport() {
   const text = await api.labReport();
   const modal: { Close: () => void } = showModal(
-    <ConfirmModal bAlertDialog strTitle="This is what gets sent" strOKButtonText={T.close} onOK={() => modal.Close()} onCancel={() => modal.Close()}>
+    <ConfirmModal bAlertDialog strTitle="Not sent yet: this is what Send report would send" strOKButtonText={T.close} onOK={() => modal.Close()} onCancel={() => modal.Close()}>
       <div className="sl sl-scroll">
         <Styles />
-        <div className="sl-note">Of the long lists, only the beginning is shown.</div>
+        <div className="sl-note">Looking at it sends nothing. To send it, close this and press Send report. Of the long lists, only the beginning is shown.</div>
         {/* In pieces, so that the stick can scroll through it. */}
         {text.split("\n").reduce<string[][]>((all, line, i) => (i % 12 ? all[all.length - 1].push(line) : all.push([line]), all), []).map((lines, i) => (
           <Focusable key={i} onActivate={() => undefined}>
@@ -81,7 +81,7 @@ export function Report() {
   return (
     <div className="sl-card" style={{ marginTop: 12 }}>
       <div style={{ fontSize: 15, fontWeight: 700 }}>
-        {r.recording ? "Recording the test" : !run ? "No test to send yet" : !r.unsent ? "Everything is sent. Thank you!" : r.unsent === 1 ? "1 report is ready to send" : `${r.unsent} reports are ready to send`}
+        {r.recording ? "Recording the test" : !run ? "No test to send yet" : !r.unsent ? "Sent. Your report has arrived, thank you!" : r.unsent === 1 ? "1 report is ready to send" : `${r.unsent} reports are ready to send`}
       </div>
       {run && !r.recording && <div className="sl-note" style={{ marginTop: 6 }}>{`Last test: ${new Date(run.at * 1000).toLocaleString(T.locale, { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}.`}</div>}
       {r.code ? (
