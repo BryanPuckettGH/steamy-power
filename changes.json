@@ -1,5 +1,16 @@
 [
   {
+    "version": "3.8.0",
+    "date": "2026-12-28",
+    "changes": [
+      "Fixed: the test for your own fan profile could give more fan to little load than to a lot. Results from 3.7.0 are removed, so please run the test again.",
+      "It now checks first that nothing else is using much power. If something is, it shows how many watts, and waits with Start.",
+      "Each load is now held steady instead of jumping, and the window no longer moves during a test, because that used power too.",
+      "It begins with the slowest fan. The fan only gets faster when it gets too warm, so more load never gets less fan. If the loads come out too much alike, you get no profile instead of a wrong one.",
+      "Added a hidden developer mode, to make testing easier on my own devices. It stays off unless you turn it on, and unfinished test versions are never offered without it."
+    ]
+  },
+  {
     "version": "3.7.0",
     "date": "2026-12-27",
     "changes": [

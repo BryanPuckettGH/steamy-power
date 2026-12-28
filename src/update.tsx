@@ -18,8 +18,8 @@ const UPDATE = 2;
  * the files and restarts only this plugin. It is not an official plugin API. */
 type DeckyBackend = DeckyEvents & { call: (route: string, ...args: unknown[]) => Promise<unknown> };
 
-async function install(other?: Other): Promise<string | null> {
-  const file = await (other ? api.downloadOther(other) : api.downloadUpdate());
+async function install(other?: Other, which?: "test" | "stable"): Promise<string | null> {
+  const file = await (other ? api.downloadOther(other) : which ? api.downloadVersion(which) : api.downloadUpdate());
   if (file.error !== undefined) return explain(file.error);
   const decky = (window as unknown as { DeckyBackend?: DeckyBackend }).DeckyBackend;
   if (!decky?.call) return T.update.failed;
@@ -32,6 +32,9 @@ async function install(other?: Other): Promise<string | null> {
   }
   return null;
 }
+
+/** For the developer page: a test version, or back to the normal one. */
+export const installVersion = (which: "test" | "stable") => install(undefined, which);
 
 type Loaded = { name: string; version?: string };
 type DeckyState = {
@@ -147,6 +150,22 @@ export const RestartPage = ({ text }: { text: string }) => (
   </>
 );
 
+/** A test version can be broken in any way, so the way out does not need the rest of the page. */
+export function BackToStable() {
+  const [note, setNote] = useState<string | null>(null);
+  const go = () => {
+    setNote("Getting the normal version...");
+    installVersion("stable").then(setNote, () => setNote(T.update.failed));
+  };
+  return (
+    <Row>
+      <ButtonItem layout="below" description={note ?? "Your settings come back as they were before the tests."} onClick={go}>
+        Back to the normal version
+      </ButtonItem>
+    </Row>
+  );
+}
+
 /** Keeps a mistake in our own screens away from Decky's error page, whose buttons
  * include removing the plugin. */
 export class SafePage extends Component<{ children: ReactNode }, { broken: boolean }> {
@@ -161,6 +180,7 @@ export class SafePage extends Component<{ children: ReactNode }, { broken: boole
     return this.state.broken ? (
       <PanelSection>
         <RestartPage text={T.update.broken} />
+        {BUILT.includes("-") && <BackToStable />}
       </PanelSection>
     ) : (
       this.props.children
@@ -169,9 +189,9 @@ export class SafePage extends Component<{ children: ReactNode }, { broken: boole
 }
 
 /** The backend is newer than these screens: the page above was not replaced. */
-export const isOldPage = (running: string) => /^\d+\.\d+\.\d+$/.test(running) && running !== BUILT;
+export const isOldPage = (running: string) => /^\d+\.\d+\.\d+(-alpha\.\d+)?$/.test(running) && running !== BUILT;
 
-const explain = (error: string) => T.update.errors[error] ?? T.update.failed;
+export const explain = (error: string) => T.update.errors[error] ?? T.update.failed;
 
 const UPDATES: UpdateApp = {
   name: T.name,

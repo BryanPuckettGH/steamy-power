@@ -276,12 +276,14 @@ export const en = {
     open: "Make my own fan profile",
     openHelp: "A test of about 5 minutes measures how much fan your handheld needs",
     madeFor: "Made for your own device, in your own environment",
-    how: "Every handheld and every room is different: the room temperature, the thermal paste, the age of the device and the condition of the fan. Steamy starts with no load, then adds more and more. At each step it turns the fan up or down until the heat holds steady, and remembers how much fan that took. This takes about 5 minutes, 8 at most.",
+    how: "Every handheld and every room is different: the room temperature, the thermal paste, the age of the device and the condition of the fan. Steamy starts with no load and the slowest fan, then adds more and more load. The fan only gets faster when it gets too warm, and Steamy remembers how much fan each load took. This takes about 5 minutes, 8 at most.",
     ready: {
       battery: "Battery at 20% or more, or the charger is in",
       game: "No game is running",
+      quiet: "Nothing else is using much power (11 W or less)",
       cool: "Not too warm (under 60°C / 140°F)",
     } as Record<string, string>,
+    busyNow: (w: string) => `Now ${w}. Close other things, and look in Steam for downloads and updates.`,
     hold: "Hold it exactly how you normally play, until the test is done.",
     cover: "Do your hands, your lap or a case usually cover the vents? Then please keep them covered. The test should feel what your handheld feels when you play.",
     running: "Keep holding it like you normally do",
@@ -289,7 +291,7 @@ export const en = {
     short: { rest: "No load", light: "Light", medium: "Medium", heavy: "Heavy" },
     found: (t: string, fan: number) => `${t} with the fan at ${fan}%`,
     finding: "Finding the right fan speed",
-    goal: "Goal",
+    goal: "Keep below",
     /** As one of the fan choices, and next to the watts. */
     name: "Custom, made for this handheld",
     about: "Just enough fan for each load, as measured by your own test.",
@@ -303,6 +305,7 @@ export const en = {
     when: "Test again when the seasons change, when you play somewhere much warmer, or after cleaning the fan. Full power was not measured, so it gets extra fan to be safe.",
     toastDone: "Your custom fan profile is ready. Open Steamy Power to use it.",
     reasons: {
+      background: "Your handheld was already busy with something else, so the loads could not be compared. Check in Steam whether something is downloading or updating, wait a few minutes and try again.",
       charger: "The charger was plugged in or pulled out, so the test ended. Leave it as it is during the test.",
       fan: "The fan did not run at the speed Steamy asked for, so there is no fair result.",
       hot: "It got too hot with only a little load, so the test stopped. Check that nothing blocks the vents, let it cool down and try again.",

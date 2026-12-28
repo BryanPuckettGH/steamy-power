@@ -27,7 +27,11 @@ function Before({ test, note }: { test: FanTune; note: string | null }) {
       <Headline />
       <div style={{ fontSize: 14, lineHeight: 1.45, marginBottom: 12 }}>{X.how}</div>
       <div className="sl-card">
-        <Steps steps={Object.entries(test.ready).map(([what, ok]) => ({ text: X.ready[what] ?? what, state: ok ? "done" : "todo" }))} />
+        <Steps steps={Object.entries(test.ready).map(([what, ok]) => ({
+          text: X.ready[what] ?? what,
+          detail: what === "quiet" && !ok && test.idle_w != null ? X.busyNow(exactly(test.idle_w)) : undefined,
+          state: ok ? "done" : "todo",
+        }))} />
       </div>
       <div style={{ marginTop: 12, fontSize: 14, lineHeight: 1.45 }}>
         <b>{X.hold}</b> {X.cover}
@@ -38,7 +42,8 @@ function Before({ test, note }: { test: FanTune; note: string | null }) {
 }
 
 function Running({ state, test, stop }: { state: State; test: FanTune; stop: () => void }) {
-  const { control_temp: temp, apu_w: watts } = state.sensors;
+  const { control_temp: temp } = state.sensors;
+  const watts = test.watts;
   const at = PARTS.indexOf(test.part ?? "rest");
   const awake = staysOn();
   const found = (i: number) => (test.points[i] ? X.found(both(test.points[i].temp), test.points[i].fan) : undefined);

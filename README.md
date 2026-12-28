@@ -106,10 +106,10 @@ Drag the fan speed for each temperature, or change it with the controller. From 
 On the original Legion Go, press **Make my own fan profile**. A test of about 5 minutes, 8 at most, finds out how much fan **your own device needs in your own environment**:
 
 1. Hold it exactly how you normally play, and press Start. If your hands or a case usually cover the vents, keep them covered.
-2. It begins with no load, then adds a light, a medium and a heavy one. At each step the fan goes up or down until the heat holds steady.
+2. It checks that nothing else is using much power. Then it begins with no load, then adds a light, a medium and a heavy one. It starts with the slowest fan, which only gets faster when it gets too warm.
 3. You see the temperature and fan speed for each load. Press **Use it**, and all choices use that fan.
 
-Full power is more than the test can measure, so there the fan gets faster to be safe. The test stops if it gets too hot, a game starts, or the charger goes in or out, and your settings come back. It has only been tried on a pretend Legion Go so far.
+Full power is more than the test can measure, so there the fan gets faster to be safe. The test stops if it gets too hot, a game starts, or the charger goes in or out, and your settings come back. If the loads come out too much alike, there is no profile. The first run on a real Legion Go (3.7.0) gave a wrong one, so 3.8.0 measures differently. That way has only been tried on a pretend Legion Go so far.
 
 ### The fan test
 
@@ -191,6 +191,8 @@ pnpm run package   # the two zips in download/
 ```
 
 `download/SteamyPower.zip` is built by hand with the last command and committed, and so is `download/SteamyLegion.zip`: the same app under its old name, because copies installed under it accept nothing else (`rename.py` says why). Raise the version in `package.json` with each new one, and say what changed in `changes.json`, in plain words: once it is on `main`, every installed copy offers it as an update. GitHub runs the tests on every push, and one of them fails if the zips were not rebuilt. When they pass, GitHub also puts the zip out as a release. The install command and the download link take that one, because GitHub counts its downloads; the app itself only counts its model once and each version once (`counter.py`), with files in releases of their own, `handheld-count` and `version-count-3.7` and so on. Never delete those releases or replace their files: the count would start from 0 again.
+
+Test versions have a version like `3.9.0-alpha.1` and lie on the branch `alpha`, built the same way. Only a copy with developer mode on can get one: press the version under **About this app** five times. **Back to the normal version** there works from any test version, and brings back the settings from before it. A test version must never be on `main`.
 
 | File | Holds |
 |---|---|

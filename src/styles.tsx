@@ -27,7 +27,7 @@ const CSS = `
 .sl-metric-value { font-size: 30px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .sl-metric-unit { font-size: 15px; font-weight: 600; color: ${TEXT_DIM}; margin-left: 2px; }
 .sl-bar { height: 5px; width: 100%; background: rgba(255,255,255,0.09); border-radius: 3px; overflow: hidden; margin-top: 4px; }
-.sl-bar > div { height: 100%; border-radius: 3px; transition: width .6s ease; }
+.sl-bar > div { height: 100%; border-radius: 3px; }
 
 .sl-tiles { display: grid; gap: 6px; }
 .sl-mini { background: rgba(255,255,255,0.035); border-radius: 8px; padding: 6px 7px; }
@@ -118,7 +118,7 @@ const CSS = `
 .sl-step { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; font-weight: 600; }
 .sl-step > span { display: inline-flex; margin-top: 1px; font-size: 18px; flex: none; color: ${TEXT_FAINT}; }
 .sl-step.done > span { color: #6ee7a0; }
-.sl-step.busy > span { color: var(--accent); animation-duration: 1.2s; }
+.sl-step.busy > span { color: var(--accent); }
 .sl-step small { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; line-height: 1.35; color: ${TEXT_DIM}; }
 
 .sl-line { height: 1px; background: rgba(255,255,255,.22); margin: 16px 0 10px; }

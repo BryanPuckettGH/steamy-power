@@ -11,7 +11,7 @@ from world import World
 
 import main
 
-from steamy import choices, fantune as ft, settings
+from steamy import batterytest, choices, fantune as ft, settings
 from steamy.fan import STEP_TEMPS, interp
 
 
@@ -25,11 +25,10 @@ class NoLoad:
     def stop(self):
         self.on, self.share = False, 0
 
-    def steer(self, watts, hot, target=0, pace=1):
-        self.share = max(0, self.share + max(-1, min(1, target - watts)))
+    steer = batterytest.Load.steer
 
     def watts(self):
-        return min(self.most, self.idle + self.share)
+        return min(self.most, self.idle + 25 * self.share)
 
 
 def degrees_per_watt(fan, dust=1.0):
@@ -38,9 +37,9 @@ def degrees_per_watt(fan, dust=1.0):
 
 
 class Cooler:
-    def __init__(self, room=23, dust=1.0, jumps=0, most=99, slow=25):
+    def __init__(self, room=23, dust=1.0, jumps=0, most=99, slow=25, idle=5):
         self.t = ft.FanTune(NoLoad())
-        self.t.load.most = most
+        self.t.load.most, self.t.load.idle = most, idle
         self.room, self.dust, self.jumps, self.slow = room, dust, jumps, slow
         self.now, self.temp, self.real, self.hottest = 0, room + 15, 30, 0
 
@@ -79,12 +78,57 @@ def test_finds_the_slowest_fan_that_is_enough(room, dust, jumps, slow):
     steps, points = c.t.result["steps"], c.t.result["points"]
     assert 180 <= c.now <= 450 and c.hottest < 84
     assert steps == sorted(steps) and steps[-1] == 100 and steps[4] >= 80 and all(v % 5 == 0 for v in steps)
-    for p, (_, target, goal) in zip(points, ft.PARTS):
-        assert not target or p["watts"] == pytest.approx(target, rel=0.16)
-        assert p["temp"] <= goal + 5 or p["fan"] >= 95
-        assert p["fan"] <= ft.FIRST_FAN + ft.HEAD_START or p["temp"] >= goal - 9     # and not far too fast
+    before = ft.LEAST_FAN
+    for p, watts, (_, limit) in zip(points, (5, 9.3, 13.7, 18), ft.PARTS):
+        assert p["watts"] == pytest.approx(watts, rel=0.16)
+        assert p["temp"] <= limit + 5 or p["fan"] >= 95
+        assert p["fan"] <= before + 5 or p["temp"] >= limit - 9     # and not far too fast
+        assert p["fan"] >= before                                   # more work never means less fan
+        before = p["fan"]
     if not c.t.result["hot"]:
         assert c.settles_at(18) <= 77 and c.settles_at(8) <= 63 and c.settles_at(30) < 90 or dust > 1 or room > 23
+
+
+def test_little_work_means_little_fan():
+    for idle in (4, 7):
+        c = Cooler(idle=idle)
+        assert c.run() == "finished"
+        assert c.t.result["points"][0]["fan"] == ft.LEAST_FAN and c.t.result["steps"][:2] == [ft.LEAST_FAN] * 2
+
+
+@pytest.mark.parametrize("idle, jumps", [(17, 0), (16, 3), (13, 3)])
+def test_busy_with_something_else(idle, jumps):
+    """The first real run: 16 to 18 W in every part, and a result that was upside down."""
+    random.seed(1)
+    c = Cooler(room=26, idle=idle, jumps=jumps)
+    assert c.run() == "background" and c.t.result is None and c.now <= ft.MOST_S + 5 and not c.t.load.on
+
+
+def test_busy_later():
+    c = Cooler()
+    c.t.begin(0, False)
+    while c.t.part != 2:
+        c.second()
+    c.t.load.idle = 21
+    news = None
+    while c.t.running:
+        news = c.second()
+    assert news == "background" and c.t.result is None
+
+
+@pytest.mark.parametrize("each", [16, 22, 40])
+@pytest.mark.parametrize("target", [9, 13.5, 18])
+def test_the_load_stays_steady(each, target):
+    """With the real steering, a number that jumps by 4 W and is two seconds old, and whatever a full load takes."""
+    random.seed(3)
+    load, rows, shown, real = batterytest.Load(1), [], [6.0] * 2, []
+    for now in range(100):
+        rows.append((now, 50, shown[0] + random.uniform(-4, 4), 1500))
+        ft.steer(load, rows, False, target)
+        real.append(6 + each * load.share)
+        shown = [shown[1], real[-1]]
+    late = real[40:]
+    assert sum(late) / len(late) == pytest.approx(target, rel=0.1) and max(late) - min(late) < 4
 
 
 def test_a_warm_or_dusty_place_gets_more_air():
@@ -93,11 +137,11 @@ def test_a_warm_or_dusty_place_gets_more_air():
         c = Cooler(room, dust)
         c.run()
         found.append(sum(c.t.result["steps"]))
-    assert found == sorted(found) and found[0] < found[-1]
+    assert found[0] < found[2] < found[3] and found[1] <= found[2]
 
 
 def test_too_hot():
-    c = Cooler(35, 1.7)      # a very bad one: what it learned until then still counts
+    c = Cooler(35, 2.1)      # a very bad one: what it learned until then still counts
     assert c.run() == "finished" and c.t.result["hot"] and c.hottest < 89
     assert c.t.result["steps"][4] == 100
     c = Cooler(75)           # hot without any work
@@ -125,7 +169,7 @@ def test_what_ends_it(why, more):
 
 @pytest.mark.parametrize("percent, warm", [(40, False), (5, False), (10, True)])
 def test_a_fan_that_does_its_own_thing(percent, warm):
-    """40% while about 30% is asked is close enough for the controller, but useless here."""
+    """40% while 20% is asked is close enough for the controller, but useless here."""
     t = ft.FanTune(NoLoad())
     t.begin(0, False)
     news = None
@@ -151,7 +195,9 @@ def at(temp, fan):
 def test_the_speeds():
     assert ft.speeds([at(44, 20), at(52, 20), at(66, 35), at(72, 55)]) == [20, 20, 30, 50, 80, 100]
     assert ft.speeds([at(50, 60), at(58, 90), at(70, 100)]) == [60, 60, 95, 100, 100, 100]
-    assert ft.speeds([at(60, 50), at(60, 40), at(55, 60)]) == [60, 60, 60, 85, 100, 100]       # hotter is never slower
+    assert ft.speeds([at(60, 50), at(60, 40), at(55, 60)]) == [50, 50, 50, 75, 100, 100]
+    # One that was cooler with more work and a faster fan does not make the fan faster for little work.
+    assert ft.speeds([at(50, 20), at(63, 20), at(62, 40), at(71, 45)])[:3] == [20, 20, 20]
     for _ in range(300):
         steps = ft.speeds([at(random.randint(30, 85), random.randint(20, 100)) for _ in range(random.randint(1, 4))])
         assert steps == sorted(steps) and len(steps) == len(STEP_TEMPS) and all(a >= b for a, b in zip(steps, ft.FLOOR))
@@ -162,10 +208,14 @@ def test_only_a_real_result_is_loaded():
     c.run()
     assert ft.clean(json.loads(json.dumps(c.t.result))) == c.t.result
     for bad in (None, 3, [], {}, {"steps": [1] * 6}, {**c.t.result, "points": [1, 2]}, {**c.t.result, "steps": ["x"] * 6},
-                {**c.t.result, "steps": [20]}, {**c.t.result, "at": None}, {**c.t.result, "steps": [float("nan")] * 6}):
+                {**c.t.result, "steps": [20]}, {**c.t.result, "at": None}, {**c.t.result, "steps": [float("nan")] * 6},
+                {k: v for k, v in c.t.result.items() if k != "way"}):         # from 3.7.0
         assert ft.clean(bad) is None
     assert ft.clean({**c.t.result, "steps": [0] * 6})["steps"] == list(ft.FLOOR)
-    assert settings.clean({"tuned": c.t.result, "tuned_on": True})["tuned"] == c.t.result
+    kept = settings.clean({"tuned": c.t.result, "tuned_on": True})
+    assert kept["tuned"] == c.t.result and kept["tuned_on"]
+    old = settings.clean({"tuned": {**c.t.result, "way": 1}, "tuned_on": True})
+    assert old["tuned"] is None and not old["tuned_on"]
 
 
 def test_the_choice():
@@ -297,8 +347,16 @@ def test_not_with_kid_mode_and_not_when_warm(tmp_path, monkeypatch):
         h.temp = 70
         h.show(6)
         await h.w.run(3)
-        assert (await p.get_state())["fan_tune"]["ready"] == {"battery": True, "game": True, "cool": False}
+        assert (await p.get_state())["fan_tune"]["ready"] == {"battery": True, "game": True, "quiet": True, "cool": False}
         assert await p.start_fan_tune() == "not_ready" and not await p.use_tuned(True)
+        h.temp = 45
+        h.show(17)
+        await h.w.run(20)
+        view = (await p.get_state())["fan_tune"]
+        assert not view["ready"]["quiet"] and view["ready"]["cool"] and view["idle_w"] == 17 and await p.start_fan_tune() == "not_ready"
+        h.show(6)
+        await h.w.run(20)
+        assert all((await p.get_state())["fan_tune"]["ready"].values())
         monkeypatch.setattr(p.kid, "locked", lambda: True)
         assert await p.start_fan_tune() is False
         await p._unload()

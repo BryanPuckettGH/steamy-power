@@ -85,6 +85,10 @@ def decky_name():
     return getattr(decky, "DECKY_PLUGIN_NAME", NAME)
 
 
+def own_version():
+    return getattr(decky, "DECKY_PLUGIN_VERSION", "?")
+
+
 def others():
     """{key: True, False (off in Decky) or None (not installed)} for our other apps."""
     there = rename.installed(decky.DECKY_HOME)
@@ -170,7 +174,10 @@ class Plugin:
         self.out = ["glowy"]                         # our other apps that can be had already
         self.states = system.ChipStates(os.path.join(RUNTIME, "chip-states.json"))
         self.sys = hw.Sys(log=decky.logger.error)
+        back = cfg.set_apart(SETTINGS, update.is_test(own_version()))
         self.settings = cfg.load(SETTINGS)
+        if back:
+            self._event("back_from_tests")
         self.info = system.device_info(self.sys)
         self.steamos_mode = system.steamos_default_mode(self.sys, self.info["model"])
         self.picked = devices.Picked(SETTINGS_ROOT, self.sys.read)
@@ -197,7 +204,7 @@ class Plugin:
         await self._warning_over()      # what a crash may have left behind
         self.bt = batterytest.BatteryTest(self.sys, RUNTIME, decky.logger.error)
         self.ct = coolingtest.CoolingTest(RUNTIME, batterytest.Load(), decky.logger.error)
-        self.tune = fantune.FanTune(batterytest.Load())
+        self.tune, self._tune_work = fantune.FanTune(batterytest.Load()), 0
         self.saver = Saver(self.sys, os.path.join(RUNTIME, "battery-saver.json"), decky.logger.error)
         self.sensors, self.history = {}, deque(maxlen=300)
         self.rpm = None
@@ -235,7 +242,7 @@ class Plugin:
         self._switch_since = None
         self._hot_since, self._last_alert = None, -1e9
         self._count_at, self.counting = time.monotonic() + COUNT_FIRST_S, None
-        self._event("started", version=getattr(decky, "DECKY_PLUGIN_VERSION", "?"), uptime=round(boottime()),
+        self._event("started", version=own_version(), uptime=round(boottime()),
                     mode=self.power.mode(), awake=self.ec.system_state() if self.ec_ok else None, **self.info)
         if self.fan_ok:
             self.fan.startup()
@@ -1009,17 +1016,25 @@ class Plugin:
         return (self.supported and self.device["id"] in fantune.MODELS and self.hand.fan == "chip" and self.fan_ok
                 and self.power.takes_watts() and self.rpm is not None and self.sensors.get("apu_w") is not None)
 
+    def _watts_lately(self):
+        """One look says little: the number jumps from second to second."""
+        seen = [w for at, *_, w in self.history if w is not None and time.monotonic() - at <= fantune.BEFORE_S]
+        return round(fantune.mean(seen), 1) if seen else None
+
     async def _watch_tune(self, now, s):
         if not self.tune.running:
             return
-        before = self.now
+        before, self._tune_work = self.now, self.tune.load.share
         news = self.tune.look(now, s, self.rpm, bool(self.game["appid"]), self.fan.gave_up is not None)
         if news:
             await self._tune_news(news, before)
 
     async def _tune_news(self, news, before):
         found = self.tune.result if news == "finished" else None
-        self._event("fan_tune", now=news, **({k: found[k] for k in ("steps", "points", "hot")} if found else {}))
+        # What it was doing in the last seconds shows in a report what else kept the processor or the graphics busy.
+        seen = {"watts": round(fantune.mean([r[2] for r in self.tune.rows]), 1), "work": round(self._tune_work, 2),
+                "gpu_busy": self.sensors.get("gpu_busy")} if self.tune.rows else {}
+        self._event("fan_tune", now=news, **seen, **({k: found[k] for k in ("steps", "points", "hot")} if found else {}))
         if found:
             self.settings["tuned"] = found
             self._save()
@@ -1034,7 +1049,7 @@ class Plugin:
             return "unavailable"
         if self._diagnosing() or self.bt.state or self.measuring:
             return "busy"
-        if not all(fantune.ready(self.sensors, self.game["appid"]).values()):
+        if not all(fantune.ready(self.sensors, self.game["appid"], self._watts_lately()).values()):
             return "not_ready"
         before, self._needed_custom = self.now, self.settings["fan_needs_custom"]
         self._off_at = None
@@ -1070,7 +1085,8 @@ class Plugin:
         """None where it can't be done."""
         if not self._can_tune() and not self.tune.running:
             return None
-        return {**self.tune.view(time.monotonic()), "ready": fantune.ready(self.sensors, self.game["appid"]),
+        return {**self.tune.view(time.monotonic()), "ready": fantune.ready(self.sensors, self.game["appid"], self._watts_lately()),
+                "idle_w": self._watts_lately(),
                 "busy": bool(self._diagnosing() or self.bt.state or self.ct.running), "result": self.settings["tuned"],
                 "used": shown.drives_fan() and shown.fan() == fantune.TUNED}
 
@@ -1601,7 +1617,7 @@ class Plugin:
         st = dict(self.stats)
         st["temp_avg"] = round(st.pop("temp_sum") / st["samples"], 1) if st["samples"] else None
         return {
-            "version": getattr(decky, "DECKY_PLUGIN_VERSION", "?"),
+            "version": own_version(),
             "supported": self.supported, "info": self.info, **self._welcome(),
             "handheld": {**self.device, "maker": self.hand.maker, "works": self.settings["works"],
                          "unfit": self.hand.unfit},
@@ -1619,6 +1635,7 @@ class Plugin:
                        "split": source in SOURCES and all(sets[k] for k in SOURCES)},
             "kid": self.kid.view(),
             # The sister app: None when it is not installed, else whether it is on.
+            "developer": self.settings["developer"], "is_test": update.is_test(own_version()),
             "others": there, "out": self.out, "sister": there["glowy"],      # older pages only know the second one
             "saving": {"on": self.saving, "stopped": self.saving_stopped,
                        "waiting": self.saver.waiting(self._extras())},
@@ -1958,7 +1975,7 @@ class Plugin:
             if await test.run():
                 won = test.passed
                 s["fan_proof"] = {"way": won["way"], "speeds": won["speeds"], "custom": won["custom"], "stops": [],
-                                  "at": time.strftime("%Y-%m-%d"), "version": getattr(decky, "DECKY_PLUGIN_VERSION", "?"),
+                                  "at": time.strftime("%Y-%m-%d"), "version": own_version(),
                                   **fantest.identity(self.sys.read)}
             elif test.why is None or test.restart:      # nothing disturbed it: this fan does not listen
                 s["fan_proof"], s["fan_needs_custom"] = None, False
@@ -2076,7 +2093,7 @@ class Plugin:
     async def save_backup(self, place: str, name: str):
         """All settings and choices. The PIN is not one of them."""
         done = await asyncio.to_thread(self.backups.save, place, name, copy.deepcopy(self.settings),
-                                       getattr(decky, "DECKY_PLUGIN_VERSION", "?"))
+                                       own_version())
         self._event("backup", saved=done is not None)
         return done
 
@@ -2088,7 +2105,7 @@ class Plugin:
         await self._stop_diagnosis()
         before = self.now
         # Whether the fan needs Custom mode was found out on the other device, if it was another one.
-        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted", "counted_version", "tuned", "tuned_on")}
+        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted", "counted_version", "tuned", "tuned_on", "developer")}
         self.settings = {**cfg.clean(found), "fan_needs_custom": bool(own["fan_proof"] and own["fan_proof"]["custom"]),
                          "charge_once": False, **own}
         self.saving_stopped = False
@@ -2108,7 +2125,7 @@ class Plugin:
     async def check_update(self, now: bool = False):
         """The panel asks this when it opens. How often GitHub itself is asked: update.due().
         With `now` at once."""
-        version, error = getattr(decky, "DECKY_PLUGIN_VERSION", "?"), None
+        version, error = own_version(), None
         if update.due(self.update) or now:
             try:
                 self.update["latest"] = await asyncio.to_thread(update.latest)
@@ -2118,7 +2135,7 @@ class Plugin:
                 error = str(e)
                 self.update["failed"] = True
         latest = self.update["latest"]
-        available = update.newer(latest, version)
+        available = update.offers(latest, version)
         changes = await asyncio.to_thread(update.changes, version, latest) if now and available else []
         return {"latest": latest, "available": available, "error": error, "changes": changes}
 
@@ -2128,7 +2145,7 @@ class Plugin:
         if not self.settings["counted"] and await asyncio.to_thread(counter.count, self.device["id"]):
             self.settings["counted"] = True
             self._save()
-        version = getattr(decky, "DECKY_PLUGIN_VERSION", "?")
+        version = own_version()
         if self.settings["counted_version"] != version and await asyncio.to_thread(counter.count, self.device["id"], version):
             self.settings["counted_version"] = version
             self._save()
@@ -2144,10 +2161,29 @@ class Plugin:
 
     async def download_update(self):
         """Downloads and checks the new version. Decky does the installing."""
+        return await self._download(update.download, own_version())
+
+    async def check_test_version(self):
+        """The newest test version, for the developer page."""
+        if self.kid.locked() or not self.settings["developer"]:
+            return {"error": "locked"}
+        try:
+            version, about = await asyncio.to_thread(update.latest_test)
+        except update.UpdateError as e:
+            return {"error": str(e)}
+        return {"version": version, "about": about}
+
+    async def download_version(self, which):
+        """"test": the newest test version. "stable": the normal one, also when its number is lower."""
+        if self.kid.locked() or which == "test" and not self.settings["developer"]:
+            return {"error": "locked"}
+        return await (self._download(update.download_test, own_version()) if which == "test" else self._download(update.download, None))
+
+    async def _download(self, download, current):
         if self.bt.running or self.measuring or self._off_at is not None:
             return {"error": "testing"}      # the update would end the test
         try:
-            r = await asyncio.to_thread(update.download, RUNTIME, getattr(decky, "DECKY_PLUGIN_VERSION", "?"), decky_name())
+            r = await asyncio.to_thread(download, RUNTIME, current, decky_name())
         except update.UpdateError as e:
             self._event("update_failed", why=str(e))
             return {"error": str(e)}
@@ -2174,7 +2210,7 @@ class Plugin:
         choices = {f"choices, {k}": {n: v for n, v in s.items() if n != "profiles"} if s else "follows the other"
                    for k, s in self.settings["sets"].items()}
         data = {
-            "device": {**self.info, "app version": getattr(decky, "DECKY_PLUGIN_VERSION", "?"),
+            "device": {**self.info, "app version": own_version(),
                        "recognized as": self.device["name"] if self.supported else "not recognized",
                        "picked by hand": self.device["by_hand"] and f"yes, by itself: {self.device['found'] or 'not recognized'}",
                        "nothing of that one found here": self.hand.unfit,

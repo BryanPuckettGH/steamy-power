@@ -183,6 +183,90 @@ def test_a_broken_list_of_changes_does_not_stop_an_update(data):
     assert update.changes("1.0.0", "9.0.0", lambda path: data) == []
 
 
+def alpha(version, about=("Try this.",)):
+    """A test version of the real app, as it lies on the branch."""
+    def change(name, data):
+        return (name, data.replace(f'"version": "{VERSION}"'.encode(), f'"version": "{version}"'.encode()) if name.endswith("/package.json") else data)
+    return github({"package.json": json.dumps({"version": version}).encode(), "download/SteamyPower.zip": rebuilt(change),
+                   "changes.json": json.dumps([{"version": version, "changes": list(about)}]).encode()})
+
+
+def test_a_normal_copy_never_takes_a_test_version(tmp_path):
+    assert update.is_test("3.9.0-alpha.1") and not any(map(update.is_test, ("3.9.0", "3.9.0-beta.1", "?", None, "3.9.0-alpha.1/..")))
+    for version in ("3.6.0", VERSION):
+        assert not update.offers("99.0.0-alpha.1", version)
+    with pytest.raises(update.UpdateError, match="bad_file"):         # even if one got onto the main branch by mistake
+        update.download(str(tmp_path), "3.6.0", NEW, alpha("99.0.0-alpha.1"))
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_test_version_and_the_way_back(tmp_path):
+    test = alpha("99.0.0-alpha.2")
+    assert update.latest_test(test) == ("99.0.0-alpha.2", ["Try this."])
+    r = update.download_test(str(tmp_path), VERSION, NEW, test)
+    assert r["version"] == "99.0.0-alpha.2" and r["name"] == NEW
+    assert update.download_test(str(tmp_path), "99.0.0-alpha.1", NEW, test)["version"] == "99.0.0-alpha.2"
+    with pytest.raises(update.UpdateError, match="up_to_date"):
+        update.download_test(str(tmp_path), "99.0.0-alpha.2", NEW, test)
+    with pytest.raises(update.UpdateError, match="not_found"):
+        update.latest_test(alpha("99.0.0"))
+    assert update.download(str(tmp_path), None, NEW, REPO)["version"] == VERSION       # back, to a lower number
+    # The normal version that comes out of the tests is an update for a test version, an older one is not.
+    assert update.offers("99.0.0", "99.0.0-alpha.2") and update.offers("99.0.1", "99.0.0-alpha.2")
+    assert not update.offers(VERSION, "99.0.0-alpha.2")
+
+
+def test_settings_survive_the_tests(tmp_path):
+    from steamy import settings
+    path = str(tmp_path / "settings.json")
+    assert not settings.set_apart(path, True)          # nothing there yet
+    settings.save(path, {"mine": 1})
+    assert not settings.set_apart(path, False)
+    assert not settings.set_apart(path, True)
+    settings.save(path, {"mine": 2, "strange": True})
+    assert not settings.set_apart(path, True)          # the next test version does not keep the changed ones
+    assert settings.set_apart(path, False) and json.load(open(path)) == {"mine": 1}
+    assert not settings.set_apart(path, False) and len(list(tmp_path.iterdir())) == 1
+
+
+def test_the_developer_page_in_the_app(tmp_path, monkeypatch):
+    import main
+    from world import World
+    seen = []
+
+    async def go():
+        w = World(tmp_path, monkeypatch)
+        p = await w.start()
+        monkeypatch.setattr(main.update, "latest_test", lambda: ("99.0.0-alpha.1", ["Try this."]))
+        monkeypatch.setattr(main.update, "download_test", lambda *a: seen.append(a) or {"version": "99.0.0-alpha.1"})
+        monkeypatch.setattr(main.update, "download", lambda *a: seen.append(a) or {"version": VERSION})
+        state = await p.get_state()
+        assert not state["developer"] and not state["is_test"]
+        assert await p.check_test_version() == await p.download_version("test") == {"error": "locked"}
+        assert await p.set_setting("developer", True) and (await p.get_state())["developer"]
+        assert await p.check_test_version() == {"version": "99.0.0-alpha.1", "about": ["Try this."]}
+        assert (await p.download_version("test"))["version"] == "99.0.0-alpha.1" and p.updating_at is not None
+        assert (await p.download_version("stable"))["version"] == VERSION and seen[-1][1] is None
+        p.tune.part = 0
+        assert await p.download_version("stable") == {"error": "testing"}
+        p.tune.part = None
+        await p.set_game_mode("indie")
+        await p._unload()
+        # The test version starts, changes something, and the normal one after it has the old choice.
+        monkeypatch.setattr(main.decky, "DECKY_PLUGIN_VERSION", "99.0.0-alpha.1")
+        p = await w.start()
+        assert (await p.get_state())["is_test"]
+        await p.set_game_mode("aaa")
+        monkeypatch.setattr(p.kid, "locked", lambda: True)
+        assert await p.download_version("stable") == await p.check_test_version() == {"error": "locked"}
+        await p._unload()
+        monkeypatch.setattr(main.decky, "DECKY_PLUGIN_VERSION", VERSION)
+        p = await w.start()
+        assert p.now.fan() == "quiet" and p.settings["developer"]
+        await p._unload()
+    asyncio.run(go())
+
+
 def test_no_network_for_the_list():
     def fetch(path):
         raise update.UpdateError("offline")

@@ -11,6 +11,7 @@ import { MainChoice, SourceChoice } from "./choices";
 import { closeCooling, coolingNews } from "./coolingtest";
 import { closeTune, tuneNews } from "./fantune";
 import { CoffeeCard } from "./coffee";
+import { DeveloperRow } from "./developer";
 import { Hero } from "./hero";
 import { KidBanner, openKid } from "./kid";
 import { SteamyLogo } from "./logo";
@@ -113,6 +114,7 @@ function Content() {
       <Styles />
       <PanelSection>
         <KidBanner state={state} act={act} />
+        <DeveloperRow state={state} />
         {update.available && update.ui}
         <Hero state={state} act={act} />
         {state.conflicts.map((c) => (

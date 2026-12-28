@@ -186,13 +186,15 @@ export const Press = ({ on, onPress, children }: { on?: boolean; onPress: () => 
 
 export type Step = { state: "done" | "busy" | "todo"; text: string; detail?: string };
 
-/** What has to be right, or what is being done, with a check mark for each part that is. */
+/** What has to be right, or what is being done, with a check mark for each part that is. Nothing in it
+ * moves: a turning circle has the graphics draw the whole screen again all the time, and that is work and
+ * heat in the middle of a test that measures them. */
 export function Steps({ steps }: { steps: Step[] }) {
   return (
     <div className="sl-steps">
       {steps.map(({ state, text, detail }) => (
         <div key={text} className={`sl-step ${state}`}>
-          <span className={state === "busy" ? "sl-spin" : undefined}>
+          <span>
             {state === "done" ? <FaCheckCircle /> : state === "busy" ? <FaCircleNotch /> : <FaRegCircle />}
           </span>
           <div>

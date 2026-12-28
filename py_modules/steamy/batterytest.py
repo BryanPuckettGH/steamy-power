@@ -39,8 +39,9 @@ KEEP = 10            # results
 
 class Load:
     """Work for the processor, between 0 (none) and 1. The hashing runs outside of Python's lock, so
-    the rest of the app goes on, and at the lowest priority."""
-    BEAT_S = 0.1
+    the rest of the app goes on, and at the lowest priority. Each thread works for its share of a short
+    beat, and they take turns: all at once, the watts would jump between much and nothing."""
+    BEAT_S = 0.02
 
     def __init__(self, threads=None):
         self.share, self._stop = 0.0, None
@@ -49,26 +50,26 @@ class Load:
     def start(self):
         if self._stop is None:
             self.share, self._stop = 0.0, threading.Event()
-            for _ in range(self.threads):
-                threading.Thread(target=self._work, args=(self._stop,), daemon=True).start()
+            for i in range(self.threads):
+                threading.Thread(target=self._work, args=(self._stop, i / self.threads), daemon=True).start()
 
     def stop(self):
         if self._stop is not None:
             self._stop.set()
         self.share, self._stop = 0.0, None
 
-    def _work(self, stop):
+    def _work(self, stop, turn):
         try:
             os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)
         except OSError:
             pass
         block = bytes(1 << 19)
         while not stop.is_set():
-            begin = time.perf_counter()
-            busy = self.BEAT_S * self.share
-            while busy > 0.001 and time.perf_counter() - begin < busy and not stop.is_set():
+            at = (time.perf_counter() / self.BEAT_S + turn) % 1      # where in the beat it is
+            if at < self.share:
                 hashlib.sha256(block).digest()
-            stop.wait(max(0.005, self.BEAT_S - (time.perf_counter() - begin)))
+            else:
+                stop.wait((1 - at) * self.BEAT_S if self.share else 0.1)
 
     def steer(self, watts, hot, target=TARGET_W, pace=1):
         """Slowly, because the battery's number can be seconds old. `pace`: for a number that is not."""

@@ -45,6 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(jq -r .version package.json)"
+          case "$version" in *-*) echo "$version is a test version and belongs on the branch alpha."; exit 1;; esac
           if gh release view "v$version" > /dev/null 2>&1; then echo "$version is already out."; exit 0; fi
           jq -r --arg v "$version" '.[] | select(.version == $v) | .changes[] | "- " + .' changes.json > notes.md
           gh release create "v$version" download/SteamyPower.zip --target "$GITHUB_SHA" --title "Steamy Power $version" --notes-file notes.md --latest

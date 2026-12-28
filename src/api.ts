@@ -45,6 +45,7 @@ export type Settings = {
   charger_notice: boolean;
   stream_notice: boolean;
   tuned_on: boolean;       // see fantune.py
+  developer: boolean;      // see developer.tsx
   save_dim: boolean;
   save_wifi: boolean;
   save_bluetooth: boolean;
@@ -219,6 +220,8 @@ export type State = {
   full_speed: boolean | null;
   chip_temps: Record<string, Num> | null;
   report_path: string | null;
+  developer: boolean;      // the page with test versions is open to the owner
+  is_test: boolean;      // this copy is one
   diag: { running: boolean; stage: string | null; done: number; result: Diagnosis | null };
   steamos_mode: string | null;
   mode_change: { was: string | null; by_plugin: boolean; ago: number } | null;
@@ -283,7 +286,9 @@ export type FanTune = {
   points: TunedFan["points"];      // while it runs: what is known so far
   done: number;
   fan: Num;
-  goal: Num;
+  goal: Num;      // the warmest it should get
+  watts: Num;      // the average of the last seconds
+  idle_w: Num;      // the same while no test runs, for the checklist
   ready: Record<string, boolean>;
   busy: boolean;
   result: TunedFan | null;
@@ -316,6 +321,8 @@ export const api = {
   setEngine: callable<[part: "gpu" | "cpu", value: string, source: Source], boolean>("set_engine"),
   checkUpdate: callable<[now: boolean], Found>("check_update"),
   downloadUpdate: callable<[], UpdateFile>("download_update"),
+  checkTestVersion: callable<[], { version: string; about: string[]; error?: undefined } | { error: string }>("check_test_version"),
+  downloadVersion: callable<[which: "test" | "stable"], UpdateFile>("download_version"),
   downloadOther: callable<[which: Other], UpdateFile>("download_sister"),
   startDiagnosis: callable<[], string>("start_diagnosis"),
   stopDiagnosis: callable<[], boolean>("stop_diagnosis"),

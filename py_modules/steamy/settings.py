@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import shutil
 
 from .choices import EMPTY, FAN_CHOICES, POWER_OWNERS, SOURCES, SWITCHES
 from .fan import CUSTOM, sanitize_steps
@@ -41,6 +42,7 @@ DEFAULTS = {
     "tuned_on": False,          # whether "together" uses them
     "counted": False,           # see counter.py
     "counted_version": None,    # the version that was counted last
+    "developer": False,         # the page with test versions, see _version_view in main.py
     "welcomed": None,           # the handheld on which somebody has seen the welcome window
     # Choices per situation. None: nothing was ever changed there, so "battery" and
     # "charger" follow each other.
@@ -153,6 +155,7 @@ def clean(raw):
         s[k] = raw[k] if isinstance(raw.get(k), str) else None
     s["fan_proof"] = clean_proof(raw.get("fan_proof"))
     s["tuned"] = clean_tuned(raw.get("tuned"))
+    s["tuned_on"] = s["tuned_on"] and s["tuned"] is not None      # a new one is used when somebody says so
     for k, (lo, hi) in RANGES.items():
         if isinstance(raw.get(k), (int, float)):
             s[k] = max(lo, min(hi, int(raw[k])))
@@ -175,6 +178,22 @@ def load(path):
             return clean(json.load(f))
     except (OSError, ValueError):
         return clean(None)
+
+
+def set_apart(path, test):
+    """A test version may do anything to the settings. So its first start keeps a copy of them, and the
+    first start of a normal version after it puts that back. True when it did."""
+    kept = path + ".before-tests"
+    try:
+        if test and not os.path.exists(kept) and os.path.exists(path):
+            shutil.copy2(path, kept + ".tmp")
+            os.replace(kept + ".tmp", kept)
+        elif not test and os.path.exists(kept):
+            os.replace(kept, path)
+            return True
+    except OSError:
+        pass
+    return False
 
 
 def save(path, s):

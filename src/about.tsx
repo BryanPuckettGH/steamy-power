@@ -1,15 +1,17 @@
 import { ConfirmModal, Focusable, Navigation, showModal } from "@decky/ui";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { FaBolt, FaFan, FaGithub, FaLifeRing } from "react-icons/fa";
 import { GlowyLogo, RemappyLogo, SteamyLogo } from "./logo";
 import { CoffeeCard } from "./coffee";
-import type { Other, State } from "./api";
+import { api, type Other, type State } from "./api";
+import { openDeveloper } from "./developer";
 import { aboutDevice, aboutPoints, otherDoes } from "./say";
 import { T } from "./strings";
 import { Styles } from "./styles";
 import { others, useOther } from "./update";
 
 const A = T.about;
+const PRESSES = 5;      // on the version, to open the developer page
 const LOGOS: Record<Other, ReactNode> = { glowy: <GlowyLogo size={36} />, remappy: <RemappyLogo size={36} /> };
 const ICONS: ReactNode[] = [<FaFan />, <FaBolt />, <FaLifeRing />];
 
@@ -50,6 +52,17 @@ function OtherApp({ which, state, before }: { which: Other; state: State; before
 /** Steam hands `closeModal` to whatever is shown in a pop-up; `close` is ours, in case it does not. */
 function AboutModal({ state, closeModal, close }: { state: State; closeModal?: () => void; close: () => void }) {
   const leave = closeModal ?? close;
+  // Not a secret, only out of the way: the page behind it is for trying unfinished versions.
+  const pressed = useRef(0);
+  const press = () => {
+    if (++pressed.current < PRESSES || state.kid.locked) return;
+    pressed.current = 0;
+    void api.setSetting("developer", true, state.source.shown).then((ok) => {
+      if (ok === false) return;
+      leave();
+      openDeveloper({ ...state, developer: true });
+    }, () => undefined);
+  };
   const visit = () => {
     leave();
     openWeb(T.credit.link);
@@ -62,7 +75,7 @@ function AboutModal({ state, closeModal, close }: { state: State; closeModal?: (
           <SteamyLogo size={84} />
           <div>
             <div className="sl-about-name">{T.name}</div>
-            <span className="sl-chip">{A.version(state.version)}</span> <span className="sl-chip">{aboutDevice(state)}</span>
+            <Focusable className="sl-chip" style={{ display: "inline-block" }} noFocusRing={false} onActivate={press} onClick={press}>{A.version(state.version)}</Focusable>{" "}<span className="sl-chip">{aboutDevice(state)}</span>
             <div className="sl-note" style={{ marginTop: 6 }}>{A.what}</div>
           </div>
         </div>

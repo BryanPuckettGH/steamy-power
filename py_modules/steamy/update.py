@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import ssl
 import time
 import urllib.request
@@ -52,6 +53,7 @@ MAX_BYTES = 20_000_000
 CERTIFICATES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem")
 EVERY_S = 10 * 60      # GitHub itself needs up to 5 minutes to show a new version
 RETRY_S = 5            # right after sleep there is often no Wi-Fi yet
+TESTS = "alpha"        # the branch with test versions. Nobody gets one without asking for it
 NEEDED = ("main.py", "plugin.json", "package.json", "dist/index.js")
 
 
@@ -70,6 +72,20 @@ def newer(version, than):
     return bool(a and b and a > b)
 
 
+def is_test(version):
+    """"3.9.0-alpha.2": a try on the way to 3.9.0. `parse` knows none of these, so a copy never takes
+    one for an update, however old it is."""
+    return bool(re.fullmatch(r"\d+\.\d+\.\d+-alpha\.\d+", str(version)))
+
+
+def offers(latest, version):
+    """Is `latest` an update for this copy? For a test version that is also what it was a try for."""
+    if is_test(version):
+        aim = version.split("-")[0]
+        return latest == aim or newer(latest, aim)
+    return newer(latest, version)
+
+
 def due(seen):
     """Is it time to ask GitHub again, when the app is opened? `seen` keeps `at`, when it was
     asked last, and `failed`. The clock has to go on during sleep: with one that stands still,
@@ -81,8 +97,8 @@ def due(seen):
     return True
 
 
-def _get(repo, path):
-    url = f"https://raw.githubusercontent.com/BryanPuckettGH/{repo}/main/{path}"
+def _get(repo, path, branch="main"):
+    url = f"https://raw.githubusercontent.com/BryanPuckettGH/{repo}/{branch}/{path}"
     ca = next((c for c in CERTIFICATES if os.path.exists(c)), None)
     try:
         with urllib.request.urlopen(url, timeout=20, context=ssl.create_default_context(cafile=ca)) as r:
@@ -111,6 +127,10 @@ def fetcher(app):
 get = fetcher(OURS)
 
 
+def get_test(path):
+    return _get(OURS.repos[0], path, TESTS)
+
+
 def latest(fetch=get):
     try:
         version = json.loads(fetch("package.json"))["version"]
@@ -119,6 +139,19 @@ def latest(fetch=get):
     if not parse(version):
         raise UpdateError("bad_file")
     return version
+
+
+def latest_test(fetch=get_test):
+    """(version, what it is for) of the newest test version."""
+    try:
+        version = json.loads(fetch("package.json"))["version"]
+        about = next((v["changes"] for v in json.loads(fetch("changes.json")) if v["version"] == version), [])
+        about = [str(c)[:400] for c in about][:40]
+    except (ValueError, KeyError, TypeError) as e:
+        raise UpdateError("bad_file") from e
+    if not is_test(version):
+        raise UpdateError("not_found")      # the last one became a normal version
+    return version, about
 
 
 def changes(current, version, fetch=get):
@@ -154,16 +187,28 @@ def check_zip(data, version, name, key):
         raise UpdateError("too_soon")
 
 
+def download_test(folder, current, name, fetch=get_test):
+    version, _ = latest_test(fetch)
+    if version == current:
+        raise UpdateError("up_to_date")
+    return _save(folder, version, name, fetch, OURS)
+
+
 def download(folder, current, name=None, fetch=None, app=OURS):
     """Fetches the newest version. Returns what Decky's installer needs.
 
     For an update, `current` is the version and `name` the name that Decky knows this copy
     by: under another one it would become a second app. Both are None for an app that is
-    not installed yet. That gets the newest name it has been published under."""
+    not installed yet. That gets the newest name it has been published under. Without `current`
+    any version will do, also an older one: that is the way back from a test version."""
     fetch = fetch or fetcher(app)
     version = latest(fetch)
     if current is not None and not newer(version, current):
         raise UpdateError("up_to_date")
+    return _save(folder, version, name, fetch, app)
+
+
+def _save(folder, version, name, fetch, app):
     zips = [z for z in app.zips if z[0] == name] or app.zips
     name, data = _first([lambda z=z: (z[0], fetch(f"download/{z[1]}")) for z in zips])
     check_zip(data, version, name, app.key)
