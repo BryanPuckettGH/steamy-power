@@ -1,5 +1,15 @@
 [
   {
+    "version": "3.9.0-alpha.3",
+    "date": "2026-12-28",
+    "changes": [
+      "Run everything now collects all the numbers needed to go on without the Legion: heat for many loads and fan speeds, the slowest fan, power limits, graphics, and what the Legion does by itself.",
+      "It saves after every part, skips a test that fails, and can go on where it stopped.",
+      "Get it on my phone and Show the numbers are there in case GitHub does not work.",
+      "What to do: battery at 50% or more, charger out, game closed, press Run everything, answer four short questions, leave it alone until it is done, then press Send report."
+    ]
+  },
+  {
     "version": "3.9.0-alpha.2",
     "date": "2026-12-28",
     "changes": [

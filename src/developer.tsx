@@ -25,9 +25,10 @@ const NOT_SENT: Record<string, string> = {
   no_access: "This account may not write to the private results. Is it the right one?",
 };
 
-/** The newest test, and the button that sends it. */
+/** The tests that wait, and the two ways to send them. */
 export function Report() {
   const [r, setR] = useState<Results | null>(null);
+  const [noWifi, setNoWifi] = useState(false);
   useEffect(() => {
     let here = true;
     const look = () => void api.resultsState().then((v) => here && setR(v), () => undefined);
@@ -58,8 +59,17 @@ export function Report() {
         </div>
       )}
       {r.error && <div className="sl-note" style={{ marginTop: 8, color: "#ffa64d" }}>{NOT_SENT[r.error] ?? "It could not be sent. Press Send report again."}</div>}
+      {noWifi && !r.phone && <div className="sl-note" style={{ marginTop: 8, color: "#ffa64d" }}>That did not work. Check the Wi-Fi.</div>}
+      {r.phone && (
+        <div style={{ marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
+          If GitHub does not work: on a phone in the same Wi-Fi, open this address in the browser and keep the file. Then add it to our chat.
+          <div style={{ fontSize: 20, fontWeight: 800, margin: "6px 0", wordBreak: "break-all" }}>{`http://${r.phone}`}</div>
+          {r.fetched ? "The phone has it." : "It works for 15 minutes."}
+        </div>
+      )}
       <Focusable className="sl-buttons" flow-children="row">
         {r.unsent > 0 && !r.recording && !r.code && <Press onPress={() => void api.sendResults()}>{r.busy ? "Sending..." : "Send report"}</Press>}
+        {run && !r.recording && !r.code && <Press on={!!r.phone} onPress={() => void api.handOut(!r.phone).then((ok) => setNoWifi(ok === false), () => setNoWifi(true))}>{r.phone ? "Stop sharing" : "Get it on my phone"}</Press>}
         {(r.signed_in || r.code) && <Press onPress={() => void api.forgetSender()}>{r.code ? "Cancel" : "Sign out of GitHub"}</Press>}
       </Focusable>
     </div>

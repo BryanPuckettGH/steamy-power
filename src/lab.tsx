@@ -1,29 +1,31 @@
 // The whole page of a test version: buttons that run tests, Send report, and the way back.
 // Only in English, like the developer page.
-import { ButtonItem, PanelSection } from "@decky/ui";
+import { ButtonItem, ConfirmModal, Focusable, Navigation, PanelSection, QuickAccessTab, showModal, SliderField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
-import { api, type Lab, type State } from "./api";
+import { api, type Lab, type LabAnswers, type LabNumbers, type State } from "./api";
 import { LOCKED, Report, why } from "./developer";
 import { KidBanner } from "./kid";
 import { T } from "./strings";
 import { Styles } from "./styles";
-import { deg, Note, Row, watts, type Act } from "./ui";
+import { deg, Note, Press, Row, watts, type Act } from "./ui";
 import { installVersion } from "./update";
 
-const TESTS: [id: string, name: string, does: string][] = [
-  ["rest", "Power at rest", "Finds out where the watts come from when nothing runs."],
-  ["fan", "Fan speeds", "Tries ten fan speeds. It gets loud for a moment."],
-  ["load", "Steady load", "Holds 9, 12, 15 and 18 watts, and checks how steady they are."],
-  ["cooling", "Cooling", "The same load with four fan speeds. It gets warm."],
+const BUTTONS: [id: string, name: string, does: string][] = [
   ["profile", "New fan profile", "Only the new fan curve test."],
+  ["rest", "Power at rest", "Finds out where the watts come from when nothing runs."],
+  ["heat", "Heat and power", "Many loads with many fan speeds. It gets warm."],
+  ["fan", "Fan", "Every fan speed, up and down, and what the Legion does by itself. It gets loud for a moment."],
+  ["graphics", "Graphics", "Draws something heavy on this page."],
 ];
-const NAMES: Record<string, string> = { ...Object.fromEntries(TESTS), break: "Break" };
+const NAMES: Record<string, string> = {
+  rest: "Power at rest", profile: "New fan profile", heat: "Heat", fan: "Fan speeds", graphics: "Graphics", load: "Steady load",
+  device: "The Legion's own fan", power: "Power choices", closed: "Page closed", break: "Break",
+};
 
 const CANT: Record<string, string> = {
   battery: "The battery needs at least 20%, or plug in the charger.",
-  battery_all: "All tests together need at least 45% battery, or the charger plugged in.",
+  battery_all: "All tests together need at least 50% battery, or the charger plugged in.",
   game: "Close the game first.",
-  cool: "It is too warm right now. Wait a minute and press again.",
   busy: "Another test is still finishing. Wait a few seconds and press again.",
 };
 const ENDED: Record<string, string> = {
@@ -31,7 +33,12 @@ const ENDED: Record<string, string> = {
   cancelled: "stopped",
   hot: "ended, it got too hot",
   game: "ended, a game was started",
-  charger: "ended, the charger was plugged in or pulled out",
+  charger: "the charger was plugged in or pulled out",
+  interrupted: "ended, Steam or the Legion stopped",
+  running: "running",
+  not_ready: "skipped, it was too warm",
+  error: "skipped, something went wrong",
+  unreadable: "skipped, a sensor gave nothing",
   slept: "ended, it went to sleep",
   changed: "ended, a setting was changed",
   background: "ended, something else was using power",
@@ -44,14 +51,79 @@ const isNewer = (a: string, b: string) => a.localeCompare(b, "en", { numeric: tr
 
 const time = (s: number) => (s < 60 ? "less than a minute" : `about ${Math.round(s / 60)} min`);
 
-function Running({ lab }: { lab: Lab }) {
+const SHADER = `precision highp float;
+uniform float t; uniform int n;
+void main() {
+  vec2 p = gl_FragCoord.xy / 256.0 - 1.0; float a = t;
+  for (int i = 0; i < 4000; i++) { if (i >= n) break; p = abs(fract(p * 1.3 + sin(a + p.yx)) - 0.5); a += p.x * 0.01; }
+  gl_FragColor = vec4(p.x + 0.4, p.y, 0.6 - p.x, 1.0);
+}`;
+/** Milliseconds a picture may take: the rest of the screen, and Stop, have to go on working. */
+const LIGHT_MS = 5, HEAVY_MS = 24;
+
+/** Work for the graphics. It gets harder until a picture takes long enough, and never harder than that. */
+function Heavy({ level, drawn }: { level: number; drawn: { current: boolean } }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [no, setNo] = useState(false);
+  useEffect(() => {
+    const gl = canvas.current?.getContext("webgl", { powerPreference: "high-performance" });
+    if (!gl) return setNo(true);
+    const program = gl.createProgram()!;
+    for (const [kind, text] of [[gl.VERTEX_SHADER, "attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }"], [gl.FRAGMENT_SHADER, SHADER]] as const) {
+      const shader = gl.createShader(kind)!;
+      gl.shaderSource(shader, text);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return setNo(true);
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const corner = gl.getAttribLocation(program, "a");
+    gl.enableVertexAttribArray(corner);
+    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    const pixel = new Uint8Array(4);
+    let work = 20, frame = 0;
+    const draw = (now: number) => {
+      const began = performance.now();
+      gl.uniform1f(gl.getUniformLocation(program, "t"), now / 1000);
+      gl.uniform1i(gl.getUniformLocation(program, "n"), Math.round(work));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);      // waits until it is really drawn
+      const took = performance.now() - began, goal = level > 1 ? HEAVY_MS : LIGHT_MS;
+      work = Math.max(5, Math.min(4000, work * Math.max(0.5, Math.min(1.2, goal / Math.max(1, took)))));
+      drawn.current = true;
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(frame);
+      drawn.current = false;
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    };
+  }, [level]);
+  return no ? <div className="sl-note">This page can't draw it.</div> : <canvas ref={canvas} width={512} height={512} style={{ width: "100%", height: 120, marginTop: 10, borderRadius: 8 }} />;
+}
+
+/** The page closes for one test and comes back after it. */
+export function showPage(open: boolean) {
+  try {
+    if (open) Navigation.OpenQuickAccessMenu(QuickAccessTab.Decky);
+    else Navigation.CloseSideMenus();
+  } catch (e) {
+    console.warn("Steamy Power: the page could not be opened or closed", e);
+  }
+}
+
+function Running({ lab, drawn }: { lab: Lab; drawn: { current: boolean } }) {
   return (
     <div className="sl-card">
       <div style={{ fontSize: 15, fontWeight: 700 }}>{lab.test ? NAMES[lab.test] : "Cooling down before the next test"}</div>
       <div className="sl-note" style={{ marginTop: 6 }}>
         {lab.part && <div>{`Now: ${lab.part}`}</div>}
         <div>{`${watts(lab.watts)}, ${deg(lab.temp)}C, fan ${lab.rpm ?? "–"} RPM`}</div>
-        <div>{`Still ${time(lab.left_s)}. Keep this page open and don't press anything.`}</div>
+        <div>{`Still ${time(lab.left_s)}. Leave this page open, and don't use or charge the Legion. The page closes and opens by itself once.`}</div>
       </div>
       {/* Nothing else here moves: drawing it again and again uses power, and this measures how much. */}
       {lab.moving && (
@@ -60,7 +132,53 @@ function Running({ lab }: { lab: Lab }) {
           <div style={{ width: 40, height: 40, margin: "12px auto 0", borderRadius: "50%", border: "5px solid #ffa64d", borderTopColor: "transparent", animation: "sl-lab 1s linear infinite" }} />
         </>
       )}
+      {lab.draw > 0 && <Heavy level={lab.draw} drawn={drawn} />}
     </div>
+  );
+}
+
+const ASKED: [id: "place" | "fan" | "cover", asks: string, choices: [value: string, label: string][]][] = [
+  ["place", "Where is it? Best is upright, with nothing in front of the vents.", [["upright", "Upright, vents free"], ["hands", "In my hands"], ["flat", "Lying flat"]]],
+  ["fan", "How is the fan?", [["clean", "Recently cleaned"], ["dusty", "Dusty"], ["unknown", "I don't know"]]],
+  ["cover", "Is there a case or cover on it?", [["none", "No"], ["case", "Yes"]]],
+];
+
+/** What makes the same handheld warmer or cooler. Asked before each run, with the last answers filled in. */
+function Questions({ before, start, back }: { before: LabAnswers | null; start: (a: LabAnswers) => void; back: () => void }) {
+  const [a, setA] = useState<Partial<LabAnswers> & { room_f: number }>(before ?? { room_f: 70 });
+  const all = ASKED.every(([id]) => a[id]);
+  return (
+    <>
+      <Row>
+        <SliderField
+          label={`Room: ${a.room_f}°F (${Math.round((a.room_f - 32) / 1.8)}°C)`}
+          description="The temperature around the handheld."
+          value={a.room_f}
+          min={50}
+          max={100}
+          step={1}
+          onChange={(room_f) => setA((v) => ({ ...v, room_f }))}
+        />
+      </Row>
+      {ASKED.map(([id, asks, choices]) => (
+        <Row key={id}>
+          <div style={{ fontSize: 14, fontWeight: 600, margin: "10px 0 6px" }}>{asks}</div>
+          <Focusable className="sl-buttons" flow-children="row">
+            {choices.map(([value, label]) => (
+              <Press key={value} on={a[id] === value} onPress={() => setA((v) => ({ ...v, [id]: value }))}>{label}</Press>
+            ))}
+          </Focusable>
+        </Row>
+      ))}
+      <Row>
+        <ButtonItem layout="below" disabled={!all} description={all ? "The answers are saved with the results." : "Answer all of them first."} onClick={() => all && start(a as LabAnswers)}>
+          Start
+        </ButtonItem>
+      </Row>
+      <Row>
+        <ButtonItem layout="below" onClick={back}>Back</ButtonItem>
+      </Row>
+    </>
   );
 }
 
@@ -81,13 +199,48 @@ function Done({ lab }: { lab: Lab }) {
   );
 }
 
+const short = (v: number | null, unit = "") => (v == null ? "–" : `${v}${unit}`);
+
+/** All of the last run on one screen. If nothing else works, a photo of it is enough to go on with. */
+function Numbers({ n, close }: { n: LabNumbers; close: () => void }) {
+  let test = "";
+  return (
+    <ConfirmModal bAlertDialog strTitle={`${n.version ?? ""}, ${n.at ? new Date(n.at * 1000).toLocaleString(T.locale) : ""}`} strOKButtonText={T.close} onOK={close} onCancel={close}>
+      <div style={{ columnCount: 3, columnGap: 16, fontSize: 10.5, lineHeight: 1.25, whiteSpace: "nowrap" }}>
+        <div>part: chip W, °C, RPM, battery W</div>
+        {n.rows.map(([t, part, w, c, rpm, b], i) => {
+          const head = t !== test;
+          test = t;
+          return (
+            <div key={i}>
+              {head && <b>{NAMES[t] ?? t}</b>}
+              <div>{`${part}: ${short(w)}, ${short(c, "°")}, ${short(rpm)}, ${short(b)}`}</div>
+            </div>
+          );
+        })}
+        {n.profile.length > 0 && <b>Fan profile found</b>}
+        {n.profile.map((p, i) => (
+          <div key={i}>{`${p.watts} W, ${p.temp}°, ${p.fan}%`}</div>
+        ))}
+      </div>
+    </ConfirmModal>
+  );
+}
+
+async function openNumbers() {
+  const n = await api.labNumbers();
+  const modal: { Close: () => void } = showModal(<Numbers n={n} close={() => modal.Close()} />, window, { strTitle: "Numbers" });
+}
+
 export function TestPage({ state, act }: { state: State; act: Act }) {
   const [lab, setLab] = useState<Lab | null>(null);
   const [newer, setNewer] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null);
   const here = useRef(true);
-  const look = () => api.labState().then((v) => here.current && setLab(v), () => undefined);
+  const drawn = useRef(false);
+  const look = () => api.labState(drawn.current).then((v) => here.current && setLab(v), () => undefined);
   useEffect(() => {
     here.current = true;
     void look();
@@ -98,11 +251,16 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
       clearInterval(timer);
     };
   }, []);
-  const run = async (which: string) => {
+  const run = async (which: string, answers: LabAnswers) => {
     setNote(null);
-    const said = await api.runTests(which).catch(() => "failed");
+    setAsking(null);
+    const said = await api.runTests(which, answers).catch(() => "failed");
     if (said !== "started") setNote(said === false ? LOCKED : CANT[said] ?? "It could not start. Press again.");
     await look();
+  };
+  const ask = (which: string) => {
+    setNote(null);
+    setAsking(which);
   };
   const install = async (which: "test" | "stable") => {
     if (busy) return;
@@ -130,26 +288,31 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
         ) : lab.testing ? (
           <>
             <Row>
-              <Running lab={lab} />
+              <Running lab={lab} drawn={drawn} />
             </Row>
             {button("stop", "Stop", () => void api.stopTests().then(look, look))}
             <Row>
               <Done lab={lab} />
             </Row>
           </>
+        ) : asking ? (
+          <Questions before={lab.answers} start={(answers) => void run(asking, answers)} back={() => setAsking(null)} />
         ) : (
           <>
             {note && <Note warn>{note}</Note>}
-            {button("all", "Run everything", () => void run("all"), `All five tests, one after the other, about ${lab.minutes.all} minutes.`)}
-            {TESTS.map(([id, name, does]) => button(id, name, () => void run(id), `${does} About ${lab.minutes[id]} min.`))}
+            {lab.left > 0 && button("left", `Go on where it stopped (${lab.left} left)`, () => ask("left"), "Everything before that is saved.")}
+            {button("all", "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. It saves after every part.`)}
+            {lab.charger && <Note>Better without the charger: then the battery measures the power too.</Note>}
+            {BUTTONS.map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}
             <Row>
               <Done lab={lab} />
             </Row>
             <Row>
               <Report />
             </Row>
+            {lab.numbers > 0 && button("numbers", "Show the numbers", () => void openNumbers(), "All on one screen, for a photo.")}
             {newer && button("newer", `Get test version ${newer}`, () => void install("test"))}
-            {button("back", "Back to the normal version", () => void install("stable"), "Your own settings come back too.")}
+            {button("back", "Back to the normal version", () => void install("stable"), "Your own settings come back too. Send the report first.")}
           </>
         )}
       </PanelSection>

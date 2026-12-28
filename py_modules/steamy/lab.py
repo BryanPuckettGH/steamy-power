@@ -1,38 +1,87 @@
 """Only in test versions: short tests that make the handheld do one thing after the other, while
 results.py writes down what it does each second.
 
-Nothing here can't be undone: a fan speed, the 20 W power choice, and work for the processor. The heat
-limits are those of the fan profile test. A stage that gets too warm is cut short and cooled down first.
+Together they give the numbers that a pretend handheld needs to behave like this one: what uses power
+when nobody plays, how fast the fan turns for each request, how warm each load gets with each fan speed
+and how quickly, what the power choices allow, and what the handheld's own fan control would do.
+
+Nothing here can't be undone: a fan speed, one of the app's power choices, and work for the processor or
+the graphics. A stage that gets too warm is cut short and cooled down first.
 """
 
-from .fantune import LONGEST_S, NEVER_C, RUSH_C, STOP_S, steer
+import threading
+import time
+
 from .fan import STEP_TEMPS
+from .fantune import LONGEST_S, NEVER_C, RUSH_C, STOP_S, steer
 
 COOL_C, COOL_S = 60, 90      # after a cut the next stage waits until it is this cool, but no longer than this
-BREAK_C, BREAK_S = 55, 120   # the same between two tests
+BREAK_C, BREAK_S = 55, 90    # the same between two tests
+DEVICE = "device"            # its own fan control
+BURST_S, BURST_BEAT_S = 6, 0.05
+ENERGY = "/sys/class/powercap/intel-rapl:0/energy_uj"      # the processor counts its own energy. AMD's too, despite the name
 
 
-def stage(name, seconds, fan=None, watts=None, own=False, moving=False):
-    """`own`: with the owner's own fan and power, nothing is changed. `moving`: the page shows something that turns."""
-    return {"name": name, "seconds": seconds, "fan": fan, "watts": watts, "own": own, "moving": moving}
+def stage(name, seconds, fan=None, watts=None, *, share=None, power="middle", own=False, moving=False, draw=0, closed=False, burst=False):
+    """`watts`: work until the processor chip uses that much. `share`: always this much work, 0 to 1. `own`: with the
+    owner's own fan and power. `moving`, `draw`: what the page shows, something small that turns or something
+    heavy. `closed`: without the page. `burst`: also many looks at the power in a few seconds."""
+    return {"name": name, "seconds": seconds, "fan": fan, "watts": watts, "share": share, "power": power, "own": own,
+            "moving": moving, "draw": draw, "closed": closed, "burst": burst}
+
+
+def heat(watts, fans, power="middle"):
+    return [stage(f"{watts} W, fan {v}%", 45, v, watts, power=power) for v in fans]
 
 
 TESTS = {
     # Where do the watts come from when nobody plays?
-    "rest": [stage("as it was", 25, own=True), stage("20 W allowed", 30, 30), stage("something moves on the screen", 30, 30, moving=True),
-             stage("still again", 30, 30)],
-    # Does it turn as fast as asked, up and down, also slowly?
-    "fan": [stage(f"fan at {v}%", 15, v) for v in (20, 30, 40, 50, 60, 80, 100, 60, 40, 20)],
-    # Is the load as steady as it should be?
-    "load": [stage(f"{w} W", 30, 60, w) for w in (9, 12, 15, 18)] + [stage("no load", 20, 60)],
-    # How much does each fan speed cool?
-    "cooling": [stage(f"15 W, fan at {v}%", 60, v, 15) for v in (80, 60, 45, 30)],
+    "rest": [stage("own settings", 25, own=True, burst=True), stage("page stands still", 30, 30, burst=True),
+             stage("something moves", 30, 30, moving=True, burst=True), stage("still again", 25, 30)],
+    # Does it turn as fast as asked, up and down, and how slow can it go?
+    "fan": [stage(f"fan {v}%{way}", s, v) for v, s, way in (
+        (40, 12, ""), (20, 12, ""), (15, 12, ""), (10, 15, ""), (15, 12, " again"), (20, 12, " up"), (30, 12, ""), (50, 12, ""), (60, 12, ""), (70, 12, ""),
+        (80, 12, ""), (100, 15, ""), (60, 12, " down"), (30, 12, " down"), (20, 15, " down"))],
+    # How warm does which load get with which fan? First the fast one, so that it only gets warmer.
+    "heat": [*heat(8, (50, 20)), *heat(15, (80, 50, 30)), stage("then no load, 30%", 50, 30), *heat(22, (100, 70, 50), "aaa"),
+             stage("then no load, 100%", 40, 100)],
+    # How steady is it, and how many watts come from how much work?
+    "load": [stage(f"work {round(s * 100)}%", 15, 70, share=s, burst=True) for s in (0.1, 0.2, 0.35, 0.5, 0.75)]
+            + [stage(f"{w} W steady", 30, 60, w, burst=True) for w in (9, 12, 18)],
+    # The same, but the graphics do it.
+    "graphics": [stage("light drawing", 30, 60, draw=1, burst=True), stage("heavy drawing", 40, 60, draw=2, burst=True),
+                 stage("heavy and work", 30, 80, share=0.5, draw=2)],
+    # What do the power choices really allow?
+    "power": [stage(f"all work, {name}", 30, 90, share=1.0, power=choice) for choice, name in (("indie", "Indie"), ("middle", "middle"), ("aaa", "AAA"))],
+    # What would the handheld do by itself?
+    "device": [stage("own fan, no load", 25, DEVICE), stage("own fan, 12 W", 45, DEVICE, 12), stage("own fan, 18 W", 45, DEVICE, 18)],
+    # Does our own page use power?
+    "closed": [stage("page closed", 40, 30, closed=True, burst=True)],
 }
 PROFILE = "profile"          # the fan profile test, see fantune.py
-ALL = (*TESTS, PROFILE)
 PROFILE_S = 330              # about
-ALL_BATTERY = 45             # percent for all of them without the charger
-HARMLESS = ("finished", "hot", "background", "load")      # a test may end like this, and the next one still makes sense
+ALL = ("rest", PROFILE, "heat", "fan", "graphics", "load", "device", "power", "closed")      # the most important ones first
+BUTTONS = {"all": ALL, "rest": ("rest", "closed"), "fan": ("fan", "device"), "heat": ("heat", "load", "power"), "graphics": ("graphics",),
+           PROFILE: (PROFILE,)}
+ALL_BATTERY = 50             # percent for all of them without the charger
+TRIES = 2                    # for a test that the charger, or a warm handheld, got in the way of
+AGAIN = ("charger", "not_ready", "error")
+STOPS = ("cancelled", "game", "slept", "changed", "interrupted")      # somebody wants the handheld. Anything else: on to the next one
+
+
+# What somebody is asked before the start, because it changes the numbers. The room in °F.
+ROOM_F = (40, 110)
+QUESTIONS = {"place": ("upright", "hands", "flat"), "fan": ("clean", "dusty", "unknown"), "cover": ("none", "case")}
+
+
+def answers(given):
+    """Only what was asked, or None."""
+    if not isinstance(given, dict) or any(given.get(q) not in choices for q, choices in QUESTIONS.items()):
+        return None
+    room = given.get("room_f")
+    if type(room) is not int or not ROOM_F[0] <= room <= ROOM_F[1]:
+        return None
+    return {"room_f": room, **{q: given[q] for q in QUESTIONS}}
 
 
 def lasts(tests):
@@ -64,6 +113,13 @@ class Lab:
     def target(self):
         return self.stage["watts"] if self.running and not self.cooling else None
 
+    @property
+    def part(self):
+        return None if not self.running else "cooling down" if self.cooling else self.stage["name"]
+
+    def shows(self, what):
+        return self.running and not self.cooling and self.stage[what]
+
     def steps(self):
         return [self.fan] * (len(STEP_TEMPS) - 1) + [100]
 
@@ -94,7 +150,7 @@ class Lab:
         if self.target:
             steer(self.load, self.rows, False, self.target)
         else:
-            self.load.share = 0.0
+            self.load.share = self.stage["share"] or 0.0
         return self._next(now) if lasted >= self.stage["seconds"] else None
 
     def _next(self, now):
@@ -110,3 +166,69 @@ class Lab:
 
     def left(self, now):
         return max(0, self.stage["seconds"] - (now - self.since)) + sum(s["seconds"] for s in TESTS[self.test][self.at + 1:]) if self.running else 0
+
+
+class Burst:
+    """Many looks at the power within a few seconds: does it really jump, or only from one second to the next?"""
+
+    def __init__(self, sys_):
+        gpu = sys_.hwmon("amdgpu")
+        self.s, self.found, self._on = sys_, [], False
+        self.files = [f for f in (f"{gpu}/power1_input", f"{gpu}/power1_average", ENERGY) if sys_.exists(f)]
+
+    def begin(self, test, part):
+        if self.files and not self._on:
+            self._on = True
+            threading.Thread(target=self._go, args=(test, part), daemon=True).start()
+
+    def _go(self, test, part):
+        try:
+            began, rows = time.monotonic(), []
+            while (at := time.monotonic() - began) < BURST_S:
+                rows.append((round(at * 1000), *(self.s.int(f) for f in self.files)))
+                time.sleep(BURST_BEAT_S)
+            self.found.append({"test": test, "part": part, "files": self.files, "rows": rows})
+        finally:
+            self._on = False
+
+
+class Everything:
+    """All numbers that this handheld's own drivers give, every few seconds. Names and values only."""
+    FILES = ("/sys/class/backlight/*/actual_brightness", "/sys/devices/system/cpu/cpu0/cpuidle/state*/time",
+             "/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq", "/sys/class/drm/card*/device/gpu_busy_percent",
+             "/sys/class/drm/card*/device/mem_info_gtt_used", "/sys/class/drm/card*/device/mem_info_vram_used",
+             "/sys/class/firmware-attributes/*/attributes/ppt_*/current_value", "/sys/class/thermal/thermal_zone*/temp",
+             "/sys/class/power_supply/BAT*/voltage_now", "/sys/class/power_supply/BAT*/power_now", "/sys/class/power_supply/BAT*/energy_now",
+             "/proc/loadavg", "/sys/firmware/acpi/platform_profile")
+    HWMON = ("temp*_input", "fan*_input", "power*_input", "power*_average", "in*_input", "freq*_input", "curr*_input")
+
+    def __init__(self, sys_, clean):
+        self.s, self.clean, self.files = sys_, clean, None
+
+    def look(self):
+        """[(name, value)]"""
+        if self.files is None:
+            self.files = [(f, f) for pattern in self.FILES for f in sorted(self.s.glob(pattern))]
+            for folder in sorted(self.s.glob("/sys/class/hwmon/hwmon*")):
+                name = self.clean(self.s.read(f"{folder}/name"))
+                if name != "other":
+                    self.files += [(f"{name}/{f.rsplit('/', 1)[1]}", f) for p in self.HWMON for f in sorted(self.s.glob(f"{folder}/{p}"))]
+        return [(name, self.s.read(f)) for name, f in self.files]
+
+
+def summary(rows, columns):
+    """[(test, part, W, °C, RPM, battery W)] of the last seconds of each part: short enough for a photo."""
+    at = {c: i for i, c in enumerate(columns)}
+    groups = []
+    for r in rows:
+        key = r[at["test"]], r[at["part"]]
+        if key[1] is None:
+            continue
+        if not groups or groups[-1][0] != key:
+            groups.append((key, []))
+        groups[-1][1].append(r)
+
+    def mean(group, name, digits):
+        known = [r[at[name]] for r in group[-8:] if r[at[name]] is not None]
+        return round(sum(known) / len(known), digits) if known else None
+    return [(*key, mean(g, "apu_w", 1), mean(g, "cpu_c", 0), mean(g, "rpm", 0), mean(g, "battery_w", 1)) for key, g in groups if key[1] != "cooling down"]

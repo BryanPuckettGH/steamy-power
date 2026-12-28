@@ -16,20 +16,21 @@ import urllib.parse
 import urllib.request
 from collections import deque
 
-from . import update
+from . import anyreport, lab, update
 
 REPO = "BryanPuckettGH/steamy-results"
 CLIENT = "client-id.txt"     # on the branch with the test versions: the name of the GitHub App. It is public, no secret
 BEFORE_S, AFTER_S = 90, 10   # seconds kept from before a test, and recorded after it
 MOST = 3600                  # rows
 RUNS = 8                     # tests kept until they are sent
-PROGRAMS_S = 5               # how often it looks which programs are at work
+PROGRAMS_S = 5               # how often it looks which programs are at work, and at all other numbers
+SAVE_S = 60                  # how often a run is saved while it goes on
 BUSIEST = 8
 SOON_S = 300                 # a key that ends this soon is changed for a new one first
 TICKS = os.sysconf("SC_CLK_TCK")
 SEEN = ("apu_w", "battery_w", "cpu_c", "gpu_c", "board_c", "nvme_c", "gpu_busy", "gpu_mhz", "cpu_mhz")
 WHAT = ("test", "part", "target_w", "work", "fan", "page")      # `page`: whether our page was on the screen
-COLUMNS = ("second", *WHAT, "rpm", "cpu_busy", *SEEN)
+COLUMNS = ("second", *WHAT, "rpm", "cpu_busy", "interrupts", "switches", "energy_w", "battery_pct", "charger", *SEEN)
 
 
 class Recorder:
@@ -37,7 +38,8 @@ class Recorder:
         self.s, self.path = sys_, path
         self.rows, self.programs = deque(maxlen=BEFORE_S), []
         self.on, self._until, self._begin = False, None, None
-        self._cpu = self._each = None
+        self._cpu = self._each = self._count = None
+        self.everything, self.names, self.numbers = lab.Everything(sys_, anyreport.sensor_name), [], []
         self._looked = -1e9
         try:
             with open(path) as f:
@@ -45,6 +47,9 @@ class Recorder:
         except (OSError, ValueError):
             kept = []
         self.runs = [kept] if isinstance(kept, dict) else kept or []      # the first test version kept one only
+        for run in self.runs:
+            if run["ended"] == "running":       # Steam, the app or the whole handheld stopped in the middle
+                run["ended"] = "interrupted"
 
     @property
     def last(self):
@@ -64,6 +69,16 @@ class Recorder:
             return None
         idle = now[3] + now[4] - before[3] - before[4]
         return round(100 * (1 - idle / (sum(now) - sum(before))), 1)
+
+    def _counts(self, now):
+        """Per second: interrupts, changes between programs, and the watts by the processor's own energy counter."""
+        words = dict(line.split()[:2] for line in (self.s.read("/proc/stat") or "").splitlines() if line.startswith(("intr", "ctxt")))
+        new = now, self.s.int(lab.ENERGY), *(int(words[k]) if k in words else None for k in ("intr", "ctxt"))
+        old, self._count = self._count, new
+        if old is None or now <= old[0]:
+            return None, None, None
+        energy, interrupts, switches = (None if a is None or b is None or b < a else (b - a) / (now - old[0]) for a, b in zip(old[1:], new[1:]))
+        return interrupts and round(interrupts), switches and round(switches), energy and round(energy / 1e6, 2)
 
     def _programs(self, now):
         """The busiest ones, in percent of one core."""
@@ -86,9 +101,13 @@ class Recorder:
             self.on, self._begin, self._until = True, now, None
             self.rows = deque(self.rows, maxlen=MOST)
             self.programs = [p for p in self.programs if now - p[0] <= BEFORE_S]
-        self.rows.append((now, *(what.get(k) for k in WHAT), rpm, self._busy(), *(sensors.get(k) for k in SEEN)))
+            self.names, self.numbers = [], []
+        self.rows.append((now, *(what.get(k) for k in WHAT), rpm, self._busy(), *self._counts(now),
+                          sensors.get("battery_pct"), int(bool(sensors.get("ac_online"))), *(sensors.get(k) for k in SEEN)))
         if now - self._looked >= PROGRAMS_S:
             self.programs = self.programs[-(MOST // PROGRAMS_S):] + [(now, self._programs(now))]
+            if running:
+                self._numbers(now)
         if not self.on or running:
             return False
         self._until = self._until or now + AFTER_S
@@ -97,19 +116,31 @@ class Recorder:
         self.on = False
         return True
 
-    def keep(self, about):
+    def _numbers(self, now):
+        found = dict(self.everything.look())
+        self.names += [n for n in found if n not in self.names]
+        self.numbers.append((now, [found.get(n) for n in self.names]))
+
+    def keep(self, about, over=True):
+        """`over`: False for one that goes on, so that a crash or an empty battery loses little of it."""
         begin = self._begin
-        run = {**about, "at": round(time.time()), "sent": False, "columns": COLUMNS,
+        run = {**about, "begin": round(begin, 1), "at": round(time.time()), "sent": False, "columns": COLUMNS,
                "rows": [(round(r[0] - begin), *r[1:]) for r in self.rows],
-               "programs": [(round(at - begin), found) for at, found in self.programs]}
-        self.runs = [*self.unsent(), json.loads(json.dumps(run, default=str))][-RUNS:]
-        self.rows = deque(self.rows, maxlen=BEFORE_S)
+               "programs": [(round(at - begin), found) for at, found in self.programs],
+               "names": self.names, "numbers": [(round(at - begin), found) for at, found in self.numbers]}
+        run["summary"] = lab.summary(run["rows"], COLUMNS)
+        before = [r for r in self.unsent() if r.get("begin") != run["begin"]]
+        self.runs = [*before, json.loads(json.dumps(run, default=str))][-RUNS:]
+        if over:
+            self.rows = deque(self.rows, maxlen=BEFORE_S)
         return self.save()
 
     def save(self):
         try:
             with open(self.path + ".tmp", "w") as f:
                 json.dump(self.runs, f)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(self.path + ".tmp", self.path)
             return True
         except OSError:
@@ -126,7 +157,7 @@ def ask(method, url, data=None, key=None):
     headers = {"Accept": "application/json", "User-Agent": update.OURS.name, **({"Authorization": f"Bearer {key}"} if key else {})}
     request = urllib.request.Request(url, None if data is None else json.dumps(data).encode(), {**headers, "Content-Type": "application/json"}, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=30, context=ssl.create_default_context(cafile=ca)) as r:
+        with urllib.request.urlopen(request, timeout=60, context=ssl.create_default_context(cafile=ca)) as r:
             status, body = r.status, r.read(1_000_000)
     except urllib.error.HTTPError as e:
         status, body = e.code, e.read(1_000_000)

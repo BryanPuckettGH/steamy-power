@@ -12,6 +12,9 @@ import main
 from steamy import lab
 
 
+ANSWERS = {"room_f": 69, "place": "upright", "fan": "clean", "cover": "none"}
+
+
 class Run(Heat):
     async def begin(self, which, percent=80):
         self.p = p = await self.w.start()
@@ -20,7 +23,7 @@ class Run(Heat):
         await p.set_game_mode("indie")
         await self.w.run(30)
         self.before = p.power.mode(), p.now.data, p.settings["sets"]
-        return await p.run_tests(which)
+        return await p.run_tests(which, ANSWERS)
 
     async def until_over(self, seconds=3000):
         seen = []
@@ -42,7 +45,7 @@ class Run(Heat):
 
 @pytest.fixture(autouse=True)
 def on_a_test_version(monkeypatch):
-    monkeypatch.setattr(main, "own_version", lambda: "3.9.0-alpha.2")
+    monkeypatch.setattr(main, "own_version", lambda: "3.9.0-alpha.3")
 
 
 def go(work):
@@ -54,20 +57,28 @@ def test_everything_in_one_go(tmp_path, monkeypatch):
         h = Run(tmp_path, monkeypatch)
         assert await h.begin("all") == "started"
         p = h.p
-        assert await p.run_tests("fan") == "busy" and await p.download_version("stable") == {"error": "testing"}
+        assert await p.run_tests("fan", ANSWERS) == "busy" and await p.download_version("stable") == {"error": "testing"}
         seen = await h.until_over()
-        assert [d["test"] for d in p.done] == list(lab.ALL) and all(d["ended"] == "finished" for d in p.done), p.done
-        assert p.done[-1]["points"] and h.all_back()
-        for v in (20, 30, 40, 50, 60, 80, 100):
-            assert ("fan", f"fan at {v}%", v) in {s[:3] for s in seen}
+        assert p.recorder.last["ended"] == "finished" and p.recorder.last["left"] == []
+        assert ("device", "own fan, 12 W", None) in {s[:3] for s in seen} and max(s[3] for s in seen) < 35 * 60
+        assert [a[1:] for a in h.sent if a[0] == "lab_page"][-2:] == [(False,), (True,)]
+        # The pretend handheld's own control never turns the fan up, so that one gets hot and is ended.
+        assert [(d["test"], d["ended"]) for d in p.done] == [(t, "hot" if t == "device" else "finished") for t in lab.ALL]
+        assert p.done[1]["points"] and h.all_back()
+        for v in (20, 30, 40, 50, 60, 70, 80):
+            assert ("fan", f"fan {v}%", v) in {s[:3] for s in seen}
         assert not (await p.battery_test_timers())["awake"]
         run = p.recorder.last
+        assert run["answers"] == ANSWERS == (await p.lab_state())["answers"]
         columns = {c: i for i, c in enumerate(run["columns"])}
-        assert {r[columns["test"]] for r in run["rows"]} == {None, *lab.ALL} and run["rows"][-1][0] < 1700
+        assert {r[columns["test"]] for r in run["rows"]} == {None, *lab.ALL} and run["rows"][-1][0] < 2300
         assert {r[columns["page"]] for r in run["rows"]} >= {1}
-        w18 = [r[columns["apu_w"]] for r in run["rows"] if r[columns["part"]] == "18 W"][-10:]
+        w18 = [r[columns["apu_w"]] for r in run["rows"] if r[columns["part"]] == "18 W steady"][-10:]
         assert all(abs(w - 18) < 1.5 for w in w18)
-        assert run["report"]["device"] and run["report"]["power"]["rails"] and len(json.dumps(run)) < 900_000
+        assert run["report"]["device"] and run["report"]["power"]["rails"] and len(json.dumps(run)) < 3_000_000
+        numbers = await p.lab_numbers()
+        assert {r[0] for r in numbers["rows"]} == set(lab.ALL) and len(numbers["rows"]) < 75 and len(numbers["profile"]) == 4
+        assert run["numbers"] and len(run["names"]) == len(run["numbers"][-1][1]) and run["report"]["power before the tests"]
         await p._unload()
     go(work)
 
@@ -80,15 +91,15 @@ def test_one_at_a_time_and_stop(tmp_path, monkeypatch):
         await h.second()
         assert h.p.lab.own and h.p.now.data == h.before[1]
         seen = await h.until_over()
-        assert "something moves on the screen" in [s[1] for s in seen] and [d["ended"] for d in h.p.done] == ["finished"] and h.all_back()
-        assert await h.p.run_tests("cooling") == "started"
+        assert "something moves" in [s[1] for s in seen] and [d["ended"] for d in h.p.done] == ["finished"] * 2 and h.all_back()
+        assert await h.p.run_tests("heat", ANSWERS) == "started"
         for _ in range(20):
             await h.second()
-        assert h.p.fan.requested == 80 and await h.p.stop_tests() and h.p.done == [{"test": "cooling", "ended": "cancelled"}]
+        assert h.p.fan.requested == 50 and await h.p.stop_tests() and h.p.done == [{"test": "heat", "ended": "cancelled"}]
         await h.w.run(14)
         assert h.all_back() and len(h.p.recorder.unsent()) == 2
         # Stopped in the break between two.
-        assert await h.p.run_tests("all") == "started"
+        assert await h.p.run_tests("all", ANSWERS) == "started"
         while h.p.lab.running or not h.p.done:
             await h.second()
             if h.p.done:
@@ -109,7 +120,7 @@ def test_a_game_ends_all_of_it(tmp_path, monkeypatch):
         assert h.p.done == [{"test": "rest", "ended": "game"}] and not h.p.todo and not h.p.lab.load.on
         await h.w.run(14)
         assert "A game" not in json.dumps(h.p.recorder.last)
-        assert await h.p.run_tests("fan") == "game"
+        assert await h.p.run_tests("fan", ANSWERS) == "game"
         await h.p._unload()
     go(work)
 
@@ -120,6 +131,86 @@ def test_before_it_starts(tmp_path, monkeypatch, which, percent, said):
         h = Run(tmp_path, monkeypatch)
         assert await h.begin(which, percent) == said
         await h.p._unload()
+    go(work)
+
+
+def test_it_goes_on_where_it_stopped(tmp_path, monkeypatch):
+    async def work():
+        h = Run(tmp_path, monkeypatch)
+        assert await h.begin("all") == "started"
+        p = h.p
+        while len(p.done) < 1:
+            await h.second()
+        for _ in range(70):     # into the next one, and saved in between
+            await h.second()
+        again = main.results.Recorder(p.sys, p.recorder.path)       # as if everything went off here
+        assert again.last["ended"] == "interrupted" and again.last["left"] == list(lab.ALL[1:]) and again.last["summary"]
+        await p.on_suspend()
+        await p.on_resume()
+        for _ in range(30):
+            await h.w.run(1)
+            if not (await p.lab_state())["finishing"]:
+                break
+        assert p.recorder.last["left"] == list(lab.ALL[1:]) and (await p.lab_state())["left"] == len(lab.ALL) - 1
+        assert await p.run_tests("left", ANSWERS) == "started" and list(p.todo) == list(lab.ALL[1:])
+        await p.stop_tests()
+        await p._unload()
+    go(work)
+
+
+def test_a_fault_does_not_stop_the_others(tmp_path, monkeypatch):
+    async def work():
+        h = Run(tmp_path, monkeypatch)
+        assert await h.begin("heat") == "started"
+        p, look = h.p, lab.Lab.look
+
+        def broken(self, now, s, *a):
+            if self.test == "heat":
+                raise ValueError("no")
+            return look(self, now, s, *a)
+        monkeypatch.setattr(lab.Lab, "look", broken)
+        h.temp = 45
+        await h.until_over()
+        assert [(d["test"], d["ended"]) for d in p.done] == [("heat", "error"), ("load", "finished"), ("power", "finished"), ("heat", "error")]
+        assert h.all_back() and not p.fan.gave_up
+        await p._unload()
+    go(work)
+
+
+def test_the_charger_only_repeats_the_test(tmp_path, monkeypatch):
+    async def work():
+        h = Run(tmp_path, monkeypatch)
+        assert await h.begin("graphics") == "started"
+        await h.second()
+        await h.second()
+        h.p.lab.end("charger")
+        h.p._ended("graphics", "charger")
+        assert list(h.p.todo) == ["graphics"]
+        h.p._tries["graphics"] = 2
+        h.p.todo.clear()
+        h.p._ended("graphics", "charger")
+        assert not h.p.todo and h.p._tests_left() == ["graphics"]
+        await h.p._unload()
+    go(work)
+
+
+def test_a_phone_in_the_same_wifi():
+    async def work():
+        async def get(path):
+            reader, writer = await asyncio.open_connection("127.0.0.1", 18765)
+            writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+            answer = await reader.read()
+            writer.close()
+            return answer
+        h = main.handout.Handout(lambda: [{"rows": [1, 2]}], lambda: "127.0.0.1", 18765)
+        assert await h.start() and h.url == f"127.0.0.1:18765/{h.code}"
+        assert b"404" in (await get("/0000")).splitlines()[0] and not h.fetched
+        answer = await get(f"/{h.code}")
+        assert json.loads(answer.partition(b"\r\n\r\n")[2]) == [{"rows": [1, 2]}] and h.fetched
+        await h.stop()
+        with pytest.raises(OSError):
+            await get(f"/{h.code}")
+        assert not await main.handout.Handout(list, lambda: None).start()
     go(work)
 
 
@@ -147,7 +238,7 @@ class Load:
 
 def test_too_warm():
     t = lab.Lab(Load())
-    t.begin("cooling", 0, False)
+    t.begin("heat", 0, False)
 
     def look(now, temp):
         return t.look(now, {"control_temp": temp, "apu_w": 15, "ac_online": False})
@@ -155,3 +246,8 @@ def test_too_warm():
     assert news == [None, None, "next", None] and t.cooling and t.fan == 100 and t.load.share == 0 and t.target is None
     assert look(5, 59) == "next" and t.at == 1 and not t.cooling
     assert look(6, 89) == "hot" and not t.running and not t.load.on
+
+
+@pytest.mark.parametrize("wrong", [None, {}, {**ANSWERS, "fan": "x"}, {**ANSWERS, "room_f": 300}, {**ANSWERS, "room_f": "69"}])
+def test_answers(wrong):
+    assert lab.answers(wrong) is None and lab.answers({**ANSWERS, "name": "x"}) == ANSWERS

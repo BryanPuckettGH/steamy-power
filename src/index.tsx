@@ -14,7 +14,7 @@ import { CoffeeCard } from "./coffee";
 import { DeveloperRow } from "./developer";
 import { Hero } from "./hero";
 import { KidBanner, openKid } from "./kid";
-import { TestPage } from "./lab";
+import { showPage, TestPage } from "./lab";
 import { SteamyLogo } from "./logo";
 import { Newcomer } from "./newcomer";
 import { closeCharger, openCharger } from "./weakcharger";
@@ -258,6 +258,7 @@ export default definePlugin(() => {
     tuneNews(news, (body) => toaster.toast({ title: T.fanTune.title, body, icon, duration: 15000 }));
   });
   const onLab = addEventListener<[news: string]>("lab", () => void syncAwake());
+  const onLabPage = addEventListener<[open: boolean]>("lab_page", showPage);
   const awakeTimer = setTimeout(syncAwake, 5000);      // a test may have ended while Steam was closed
   const onSaving = addEventListener<[percent: number]>("saving_started", (percent) => {
     toaster.toast({ title: T.toast.savingTitle(percent), body: T.toast.saving, icon, duration: 10000 });
@@ -328,6 +329,7 @@ export default definePlugin(() => {
       closeCooling();
       removeEventListener("fan_tune", onTune);
       removeEventListener("lab", onLab);
+      removeEventListener("lab_page", onLabPage);
       closeTune();
       letGo();
       removeEventListener("fan_stopped_hot", onStopped);

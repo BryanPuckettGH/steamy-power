@@ -304,7 +304,12 @@ export type Results = {
   code: string | null;
   busy: boolean;
   error: string | null;
+  phone: string | null;      // the address for a phone in the same Wi-Fi
+  fetched: boolean;
 };
+
+/** What is asked before a test, see QUESTIONS in lab.py. The room in °F. */
+export type LabAnswers = { room_f: number; place: string; fan: string; cover: string };
 
 /** The tests of a test version, see lab.py. */
 export type Lab = {
@@ -313,12 +318,25 @@ export type Lab = {
   test: string | null;          // null while testing: the break before the next one
   part: string | null;
   moving: boolean;              // the page has to show something that moves
+  draw: number;                 // or something heavy for the graphics: 0 no, 1 light, 2 heavy
   left_s: number;
   minutes: Record<string, number>;
   done: { test: string; ended: string; points?: TunedFan["points"] }[];
+  left: number;                 // tests that did not get their turn in the last run
+  numbers: number;
+  charger: boolean;
+  answers: LabAnswers | null;   // of the last run
   watts: Num;
   temp: Num;
   rpm: Num;
+};
+
+/** The last run on one screen, for a photo. */
+export type LabNumbers = {
+  at?: number;
+  version?: string;
+  rows: [test: string, part: string, watts: Num, temp: Num, rpm: Num, battery: Num][];
+  profile: TunedFan["points"];
 };
 
 /** Our other apps. */
@@ -347,8 +365,10 @@ export const api = {
   setEngine: callable<[part: "gpu" | "cpu", value: string, source: Source], boolean>("set_engine"),
   checkUpdate: callable<[now: boolean], Found>("check_update"),
   downloadUpdate: callable<[], UpdateFile>("download_update"),
-  labState: callable<[], Lab>("lab_state"),
-  runTests: callable<[which: string], string | false>("run_tests"),
+  labState: callable<[drawing: boolean], Lab>("lab_state"),
+  labNumbers: callable<[], LabNumbers>("lab_numbers"),
+  handOut: callable<[on: boolean], boolean>("hand_out"),
+  runTests: callable<[which: string, answers: LabAnswers], string | false>("run_tests"),
   stopTests: callable<[], boolean>("stop_tests"),
   resultsState: callable<[], Results>("results_state"),
   sendResults: callable<[], boolean>("send_results"),

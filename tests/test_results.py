@@ -39,7 +39,7 @@ def client(monkeypatch):
     monkeypatch.setattr(results.update, "get_test", lambda path: b"Iv1.testtest\n")
 
 
-RUN = {"at": 1798467121, "version": "3.9.0-alpha.1", "sent": False, "rows": [[0, 1]]}
+RUN = {"at": 1798467121, "ended": "finished", "version": "3.9.0-alpha.1", "sent": False, "rows": [[0, 1]]}
 
 
 def sender(tmp_path, github, now=(1000.0,)):
@@ -144,15 +144,18 @@ def test_every_test_is_kept_until_it_is_sent(tmp_path):
     with open(path, "w") as f:
         json.dump(RUN, f)       # as the first test version left it
     r = results.Recorder(main.hw.Sys(str(tmp_path), log=print), path)
-    for _ in range(2):
-        r._begin = 0
-        r.keep({"version": "3.9.0-alpha.2"})
+    for begin in (1, 2, 2):      # the last one twice: saved while it went on, and at its end
+        r._begin = begin
+        r.keep({"version": "3.9.0-alpha.2", "ended": "finished"})
+    r.runs[-1]["ended"] = "running"
+    r.save()
     r = results.Recorder(r.s, path)
+    assert r.last["ended"] == "interrupted"
     assert [x["version"] for x in r.unsent()] == ["3.9.0-alpha.1", "3.9.0-alpha.2", "3.9.0-alpha.2"]
     for x in r.runs:
         x["sent"] = True
-    r._begin = 0
-    r.keep({"version": "new"})
+    r._begin = 3
+    r.keep({"version": "new", "ended": "finished"})
     assert len(r.runs) == 1
 
 
