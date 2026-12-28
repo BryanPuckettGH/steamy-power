@@ -245,6 +245,7 @@ def test_other_handhelds(tmp_path, monkeypatch, code):
             assert not written
         assert everything_there(w) == before
         assert (await p.lab_numbers())["rows"] and p.recorder.last["report"]["device"]["model"]
+        assert (await p.lab_state())["cleaned"]["earlier"] == p.recorder.last["at"] and len(p.cleaned.kept[0]["stages"]) == 3
         assert "SECRET" not in json.dumps(p.recorder.last) and "rows" in await p.lab_report()
         await p._unload()
     go(work)

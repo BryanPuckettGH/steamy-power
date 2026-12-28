@@ -78,7 +78,7 @@ export function Report() {
         </div>
       ) : (
         <div className="sl-note" style={{ marginTop: 6 }}>
-          It holds the watts, heat, fan, load and battery for each second, the busiest programs, and details about the device: model, BIOS, power limits, fan chip, battery health and Steamy's settings. No serial numbers, no account and no games. It goes to a private mailbox that only I can read, and only when you press the button. - Bryan
+          It holds the watts, heat, fan, load and battery for each second, the busiest programs, and details about the device: model, BIOS, power limits, fan chip, battery health and Steamy's settings. No serial numbers, no account and no games. After a cleaning it also holds the comparison with the test before. It goes to a private mailbox that only I can read, and only when you press the button. - Bryan
         </div>
       )}
       {r.error && <div className="sl-note" style={{ marginTop: 8, color: "#ffa64d" }}>{NOT_SENT[r.error] ?? "It could not be sent. Press Send report again."}</div>}

@@ -85,7 +85,9 @@ def answers(given):
     room = given.get("room_f")
     if type(room) is not int or not ROOM_F[0] <= room <= ROOM_F[1]:
         return None
-    return {"room_f": room, **{q: given[q] for q in QUESTIONS}}
+    # `cleaned`: since the test before this one. Only asked when there is one, see cleaned.py.
+    more = {"cleaned": given["cleaned"]} if isinstance(given.get("cleaned"), bool) else {}
+    return {"room_f": room, **{q: given[q] for q in QUESTIONS}, **more}
 
 
 def tests_for(fan, power):

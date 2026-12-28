@@ -1,5 +1,14 @@
 [
   {
+    "version": "3.9.0-alpha.5",
+    "date": "2026-12-28",
+    "changes": [
+      "Before and after cleaning: run everything, clean the fan, and run everything again. Steamy shows how much cooler it stays, or how much slower the fan can run.",
+      "It only compares tests that were done the same way, and says so when the difference is too small to mean anything.",
+      "What to do: press Run everything, leave the handheld alone until it is done, then press Send report. If your fan is dusty, clean it and do it again."
+    ]
+  },
+  {
     "version": "3.9.0-alpha.4",
     "date": "2026-12-28",
     "changes": [

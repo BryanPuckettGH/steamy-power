@@ -18,7 +18,7 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, fantune, goodbye, handout, handhelds, hw, lab, lowbattery, rename, results, settings as cfg, streaming, system, update
+from steamy import anyreport, batterytest, charging, cleaned, coolingtest, counter, devices, fantest, fantune, goodbye, handout, handhelds, hw, lab, lowbattery, rename, results, settings as cfg, streaming, system, update
 from steamy.backups import Backups
 from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, easing, situation
 from steamy.curvefan import SLOWEST, CurveFan
@@ -207,6 +207,7 @@ class Plugin:
         self.ct = coolingtest.CoolingTest(RUNTIME, batterytest.Load(), decky.logger.error)
         self.tune, self._tune_work = fantune.FanTune(batterytest.Load()), 0
         self.recorder = results.Recorder(self.sys, os.path.join(RUNTIME, "last-test.json"))
+        self.cleaned = cleaned.Cleaned(os.path.join(RUNTIME, "before-cleaning.json"), self.recorder.runs)
         self.sender = results.Sender(os.path.join(RUNTIME, "results-key.json"))
         self.sending, self.send_error = None, None
         self.lab = lab.Lab(self.tune.load)
@@ -1078,10 +1079,30 @@ class Plugin:
                 "version": own_version(), "ended": "running" if not over else self.done[-1]["ended"] if self.done else self.tune.last,
                 "tests": list(self.done), "left": self._tests_left(), "bursts": self.burst.found, "report": facts,
                 "events": self._events()[-200:], "answers": self.answers}, over)
+            if over and self.cleaned.add(self.recorder.last):
+                self._compare_last()
         except Exception:
             decky.logger.exception("the recording could not be kept")
         finally:
             self._keeping = False
+
+    def _compare_last(self):
+        """The report of a run after cleaning says which one it belongs to, and what came out."""
+        run, found = self.recorder.last, self.cleaned.result()
+        run["compared"] = found if found and found["after"] == run["at"] else None
+        self.recorder.save()
+
+    @setting
+    async def mark_cleaned(self, yes: bool):
+        """For somebody who chose wrong before the last test."""
+        run = self.recorder.last
+        if self._testing() or self.recorder.on or self._keeping or not self.cleaned.mark(yes):
+            return False
+        if run and run["at"] == self.cleaned.earlier:
+            run["answers"] = {**run["answers"], "cleaned": bool(yes)}
+            run["sent"] = False      # what was sent is wrong now
+            self._compare_last()
+        return True
 
     def _tests_left(self):
         done = {test for test, why in {d["test"]: d["ended"] for d in self.done}.items() if why not in lab.STOPS + lab.AGAIN}
@@ -1223,6 +1244,7 @@ class Plugin:
                 "part": self.lab.part if self.lab.running else view["part"], "moving": bool(self.lab.shows("moving")), "draw": self.lab.shows("draw") or 0,
                 "left_s": round(left + lab.lasts(self.todo, self.lab.tests)), "minutes": minutes,
                 "done": self.done or last.get("tests") or [], "answers": self.answers or last.get("answers"), "left": len(last.get("left") or []), "numbers": len(last.get("summary") or []),
+                "cleaned": self.cleaned.view(),
                 "charger": bool(self.sensors.get("ac_online")), "watts": self._watts_lately(), "temp": self.sensors.get("control_temp"), "rpm": self.rpm}
 
     async def lab_numbers(self):

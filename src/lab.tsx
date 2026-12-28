@@ -2,12 +2,12 @@
 // Only in English, like the developer page.
 import { ButtonItem, ConfirmModal, Focusable, Navigation, PanelSection, QuickAccessTab, showModal, SliderField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
-import { api, type Lab, type LabAnswers, type LabNumbers, type State } from "./api";
+import { api, type Cleaned, type Lab, type LabAnswers, type LabNumbers, type State } from "./api";
 import { LOCKED, Report, why } from "./developer";
 import { KidBanner } from "./kid";
 import { T } from "./strings";
 import { Styles } from "./styles";
-import { deg, Note, Press, Row, watts, type Act } from "./ui";
+import { deg, Note, Press, Row, VerdictBox, watts, type Act } from "./ui";
 import { installVersion } from "./update";
 
 const BUTTONS: [id: string, name: string, does: string][] = [
@@ -21,6 +21,9 @@ const NAMES: Record<string, string> = {
   rest: "Power at rest", profile: "New fan profile", heat: "Heat", fan: "Fan speeds", graphics: "Graphics", load: "Steady load",
   device: "Its own fan", power: "Power choices", closed: "Page closed", break: "Break",
 };
+
+/** The buttons whose run can show what cleaning the fan did. */
+const COMPARED = ["all", "left", "heat"];
 
 const CANT: Record<string, string> = {
   battery: "The battery needs at least 20%, or plug in the charger.",
@@ -143,12 +146,30 @@ const ASKED: [id: "place" | "fan" | "cover", asks: string, choices: [value: stri
   ["cover", "Is there a case or cover on it?", [["none", "No"], ["case", "Yes"]]],
 ];
 
-/** What makes the same handheld warmer or cooler. Asked before each run, with the last answers filled in. */
-function Questions({ before, start, back }: { before: LabAnswers | null; start: (a: LabAnswers) => void; back: () => void }) {
-  const [a, setA] = useState<Partial<LabAnswers> & { room_f: number }>(before ?? { room_f: 70 });
-  const all = ASKED.every(([id]) => a[id]);
+const day = (at: number) => new Date(at * 1000).toLocaleDateString(T.locale, { month: "long", day: "numeric" });
+
+/** What makes the same handheld warmer or cooler. Asked before each run, with the last answers filled in.
+    `earlier`: when the last run was that this one can be compared with. `cleaned`: they pressed "I cleaned the fan". */
+function Questions({ before, earlier, cleaned, start, back }: { before: LabAnswers | null; earlier: number | null; cleaned: boolean; start: (a: LabAnswers) => void; back: () => void }) {
+  const [a, setA] = useState<Partial<LabAnswers> & { room_f: number }>({ room_f: 70, ...before, cleaned: cleaned || undefined });
+  const asked = ASKED.filter(([id]) => id !== "fan" || !a.cleaned);
+  const all = asked.every(([id]) => a[id]) && (earlier === null || a.cleaned !== undefined);
+  const go = () => {
+    const { cleaned: yes, ...rest } = a;
+    start({ ...rest, ...(yes && { fan: "clean" }), ...(earlier !== null && { cleaned: yes }) } as LabAnswers);
+  };
   return (
     <>
+      {earlier !== null && (
+        <Row>
+          <div style={{ fontSize: 14, fontWeight: 600, margin: "10px 0 6px" }}>{`Did you clean the fan since the test on ${day(earlier)}?`}</div>
+          <Focusable className="sl-buttons" flow-children="row">
+            <Press on={a.cleaned === true} onPress={() => setA((v) => ({ ...v, cleaned: true }))}>Yes</Press>
+            <Press on={a.cleaned === false} onPress={() => setA((v) => ({ ...v, cleaned: false }))}>No</Press>
+          </Focusable>
+          {a.cleaned && <div className="sl-note" style={{ marginTop: 6 }}>For a fair comparison, put it in the same place as last time, in a room about as warm, and with or without the charger like last time.</div>}
+        </Row>
+      )}
       <Row>
         <SliderField
           label={`Room: ${a.room_f}°F (${Math.round((a.room_f - 32) / 1.8)}°C)`}
@@ -160,7 +181,7 @@ function Questions({ before, start, back }: { before: LabAnswers | null; start: 
           onChange={(room_f) => setA((v) => ({ ...v, room_f }))}
         />
       </Row>
-      {ASKED.map(([id, asks, choices]) => (
+      {asked.map(([id, asks, choices]) => (
         <Row key={id}>
           <div style={{ fontSize: 14, fontWeight: 600, margin: "10px 0 6px" }}>{asks}</div>
           <Focusable className="sl-buttons" flow-children="row">
@@ -171,7 +192,7 @@ function Questions({ before, start, back }: { before: LabAnswers | null; start: 
         </Row>
       ))}
       <Row>
-        <ButtonItem layout="below" disabled={!all} description={all ? "The answers are saved with the results." : "Answer all of them first."} onClick={() => all && start(a as LabAnswers)}>
+        <ButtonItem layout="below" disabled={!all} description={all ? "The answers are saved with the results." : "Answer all of them first."} onClick={() => all && go()}>
           Start
         </ButtonItem>
       </Row>
@@ -179,6 +200,78 @@ function Questions({ before, start, back }: { before: LabAnswers | null; start: 
         <ButtonItem layout="below" onClick={back}>Back</ButtonItem>
       </Row>
     </>
+  );
+}
+
+const cf = (c: number) => `${Math.round(c)}°C (${Math.round(c * 1.8 + 32)}°F)`;
+const more = (c: number) => `${Math.round(Math.abs(c))}°C (${Math.round(Math.abs(c) * 1.8)}°F)`;
+const rpm = (v: number) => (Math.round(v / 50) * 50).toLocaleString(T.locale);
+
+const UNFAIR: Record<string, string> = {
+  room: "The room was much warmer or cooler than the first time.",
+  place: "It was held or placed differently.",
+  cover: "It had a case on in only one of the two tests.",
+  charger: "The charger was plugged in for only one of the two tests.",
+  few: "Too few parts of the two tests match.",
+};
+
+/** What cleaning changed, in one line, and what that rests on. */
+function verdict(c: Cleaned): { tone: "good" | "wait" | "idle"; text: string; detail: string } {
+  if (!c.verdict) return { tone: "wait", text: "These two tests can't be compared", detail: `${c.why.map((w) => UNFAIR[w]).join(" ")} Run it again the way you did the first time.` };
+  const heat = c.warmer!, fan = c.faster ?? null, h = c.same_heat;
+  const quieter = h
+    ? ` At ${h.watts} watts it now stays as cool with the fan at ${h.less ? "" : "about "}${rpm(h.now)} RPM${h.less ? " or less" : ""} as it did at ${rpm(h.before)} RPM before.`
+    : "";
+  const speed = fan === null ? " This handheld does not tell its fan speed, so a faster or slower fan could be part of it."
+    : Math.abs(fan) >= 5 ? ` The fan turned about ${Math.abs(fan)}% ${fan < 0 ? "slower" : "faster"}.` : " The fan turned about as fast as before.";
+  const cut = c.rows.some((r) => r.cut[0] && !r.cut[1]) ? " Before, it got too hot to finish one of the parts. Now it finished it." : "";
+  if (c.verdict === "better") return heat <= -3 || (fan ?? 0) > -10
+    ? { tone: "good", text: `Cleaning helped: about ${more(heat)} cooler`, detail: `That is with the same work.${speed}${quieter}${cut}` }
+    : { tone: "good", text: `Cleaning helped: the fan runs about ${Math.abs(fan!)}% slower`, detail: "It does the same work and stays at least about as cool as before." };
+  if (c.verdict === "worse") return heat >= 3 || (fan ?? 0) < 10
+    ? { tone: "wait", text: `It is about ${more(heat)} warmer than before`, detail: `That is with the same work.${speed} Check that nothing covers the vents, and run it again.` }
+    : { tone: "wait", text: `The fan runs about ${fan}% faster than before`, detail: "It does the same work and is about as warm. Check that nothing covers the vents, and run it again." };
+  if (c.verdict === "same") return { tone: "idle", text: "No clear difference", detail: `The two tests are so close that it could be chance. If the cleaning did something, it is too little to see here.${fan === null ? speed : ""}` };
+  return { tone: "idle", text: "Not clear", detail: `It is about ${more(heat)} ${heat < 0 ? "cooler" : "warmer"}, but the fan turned ${Math.abs(fan ?? 0)}% ${(fan ?? 0) < 0 ? "slower" : "faster"}. That alone could explain it.` };
+}
+
+/** For somebody with a dusty fan: test, clean, test again, and see what it did. */
+function Cleaning({ lab, again, mark }: { lab: Lab; again: () => void; mark: (yes: boolean) => void }) {
+  const { earlier, marked, result: c } = lab.cleaned;
+  if (earlier === null) return null;
+  const warmer = c ? c.room_f[1] - c.room_f[0] : 0;
+  return (
+    <div className="sl-card" style={{ marginTop: 12 }}>
+      <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>{c ? "Before and after cleaning" : "Is your fan dusty?"}</div>
+      {!c && <div className="sl-note">{`Your test from ${day(earlier)} is saved. If you clean the fan, run everything again afterwards. Then you see here whether the cleaning helped, and by how much.`}</div>}
+      {c && (
+        <>
+          <VerdictBox v={verdict(c)} />
+          {c.rows.length > 0 && (
+            <div style={{ display: "grid", gridTemplateColumns: "auto auto auto", gap: "4px 10px", fontSize: 12.5, lineHeight: 1.35, marginTop: 10 }}>
+              <b />
+              <b>{day(c.before)}</b>
+              <b>{day(c.after)}</b>
+              {c.rows.flatMap((r, i) => [
+                <span key={`${i}w`}>{`${r.watts} W${r.fan === null ? "" : `, fan ${r.fan}%`}`}</span>,
+                ...([0, 1] as const).map((n) => (
+                  <span key={`${i}${n}`}>
+                    {r.cut[n] ? "too hot, stopped" : cf(r.temp[n])}
+                    {r.rpm[n] !== null && <div style={{ opacity: 0.7 }}>{`${rpm(r.rpm[n]!)} RPM`}</div>}
+                  </span>
+                )),
+              ])}
+            </div>
+          )}
+          {c.verdict && warmer !== 0 && <div className="sl-note" style={{ marginTop: 8 }}>{`The room was ${Math.abs(warmer)}°F ${warmer > 0 ? "warmer" : "cooler"} the second time. The result takes that into account.`}</div>}
+          {c.bios && <div className="sl-note" style={{ marginTop: 8 }}>The BIOS was updated in between. That can change the fan too.</div>}
+        </>
+      )}
+      <Focusable className="sl-buttons" flow-children="row">
+        <Press onPress={again}>{c ? "I cleaned it again" : "I cleaned it, test again"}</Press>
+        {marked !== null && <Press onPress={() => mark(!marked)}>{marked ? "I did not clean it" : "It was already cleaned in the last test"}</Press>}
+      </Focusable>
+    </div>
   );
 }
 
@@ -238,7 +331,7 @@ function Thanks({ close }: { close: () => void }) {
         <p style={{ marginTop: 0 }}>I started this for my kids, and it has turned into something much bigger. I love how much support this project is getting. I only own a Legion Go, but I want Steamy to work just as well on your handheld. That is where you come in.</p>
         <p><b>Please press Run everything.</b> That helps the most. It takes up to 30 minutes, and you leave the handheld alone while it runs. Then press Send report.</p>
         <p>When you are done, press <b>Back to the normal version</b>. Your own settings come back too.</p>
-        <p>You can do it again any time and send a new report, for example after you cleaned the fan.</p>
+        <p><b>Is your fan dusty?</b> Then this is for you too. Run everything once, clean the fan, and run everything again. Steamy shows you what the cleaning changed: how much cooler it stays, or how much slower the fan can run.</p>
         <p style={{ marginBottom: 0 }}>Bryan</p>
       </div>
     </ConfirmModal>
@@ -260,6 +353,7 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
+  const [cleaned, setCleaned] = useState(false);
   const here = useRef(true);
   const drawn = useRef(false);
   const look = () => api.labState(drawn.current).then((v) => here.current && setLab(v), () => undefined);
@@ -287,8 +381,9 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
     if (said !== "started") setNote(said === false ? LOCKED : CANT[said] ?? "It could not start. Press again.");
     await look();
   };
-  const ask = (which: string) => {
+  const ask = (which: string, after = false) => {
     setNote(null);
+    setCleaned(after);
     setAsking(which);
   };
   const install = async (which: "test" | "stable") => {
@@ -325,7 +420,7 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
             </Row>
           </>
         ) : asking ? (
-          <Questions before={lab.answers} start={(answers) => void run(asking, answers)} back={() => setAsking(null)} />
+          <Questions before={lab.answers} earlier={COMPARED.includes(asking) ? lab.cleaned.earlier : null} cleaned={cleaned} start={(answers) => void run(asking, answers)} back={() => setAsking(null)} />
         ) : (
           <>
             {note && <Note warn>{note}</Note>}
@@ -335,6 +430,9 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
             {BUTTONS.filter(([id]) => lab.minutes[id]).map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}
             <Row>
               <Done lab={lab} />
+            </Row>
+            <Row>
+              <Cleaning lab={lab} again={() => ask("all", true)} mark={(yes) => void api.markCleaned(yes).then(look, look)} />
             </Row>
             <Row>
               <Report />

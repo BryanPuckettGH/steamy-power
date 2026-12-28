@@ -309,7 +309,7 @@ export type Results = {
 };
 
 /** What is asked before a test, see QUESTIONS in lab.py. The room in °F. */
-export type LabAnswers = { room_f: number; place: string; fan: string; cover: string };
+export type LabAnswers = { room_f: number; place: string; fan: string; cover: string; cleaned?: boolean };
 
 /** The tests of a test version, see lab.py. */
 export type Lab = {
@@ -326,9 +326,24 @@ export type Lab = {
   numbers: number;
   charger: boolean;
   answers: LabAnswers | null;   // of the last run
+  cleaned: { earlier: number | null; marked: boolean | null; result: Cleaned | null };
   watts: Num;
   temp: Num;
   rpm: Num;
+};
+
+/** What cleaning the fan changed, see cleaned.py. Pairs are [before, after]. */
+export type Cleaned = {
+  before: number;
+  after: number;
+  room_f: [number, number];
+  why: string[];                // what makes the two impossible to compare. Then there is no verdict
+  verdict: "better" | "worse" | "same" | "unclear" | null;
+  bios: boolean;                // it changed in between
+  rows: { watts: number; fan: number | null; temp: [number, number]; rpm: [Num, Num]; cut: [boolean, boolean] }[];
+  warmer?: number;              // °C, without what the room did
+  faster?: number | null;       // percent, the fan
+  same_heat?: { watts: number; before: number; now: number; less: boolean } | null;
 };
 
 /** The last run on one screen, for a photo. */
@@ -367,6 +382,7 @@ export const api = {
   downloadUpdate: callable<[], UpdateFile>("download_update"),
   labState: callable<[drawing: boolean], Lab>("lab_state"),
   labReport: callable<[], string>("lab_report"),
+  markCleaned: callable<[yes: boolean], boolean>("mark_cleaned"),
   labNumbers: callable<[], LabNumbers>("lab_numbers"),
   handOut: callable<[on: boolean], boolean>("hand_out"),
   runTests: callable<[which: string, answers: LabAnswers], string | false>("run_tests"),
