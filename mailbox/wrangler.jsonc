@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "steamy-mailbox",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": false },
+  "d1_databases": [{ "binding": "DB", "database_name": "steamy-mailbox" }],
+  "ratelimits": [{ "name": "SLOW", "namespace_id": "8765", "simple": { "limit": 6, "period": 60 } }]
+}
