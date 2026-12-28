@@ -1,5 +1,14 @@
 [
   {
+    "version": "3.9.0-alpha.7",
+    "date": "2026-12-28",
+    "changes": [
+      "The page no longer breaks in the graphics part of the run, and the heavy drawing now really is heavy.",
+      "If a part of the page can't be shown, the rest stays, and Send report is always there.",
+      "What to do after a run on alpha.6: press Send report. Then press Graphics once, about 2 minutes, and send that too."
+    ]
+  },
+  {
     "version": "3.9.0-alpha.6",
     "date": "2026-12-28",
     "changes": [

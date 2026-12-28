@@ -4,12 +4,12 @@ import { ButtonItem, ConfirmModal, Focusable, Navigation, PanelSection, QuickAcc
 import { useEffect, useRef, useState } from "react";
 import { staysOn } from "./awake";
 import { api, type Cleaned, type Lab, type LabAnswers, type LabNumbers, type State } from "./api";
-import { LOCKED, Report, why } from "./developer";
+import { Guard, LOCKED, Report, why } from "./developer";
 import { KidBanner } from "./kid";
 import { T } from "./strings";
 import { Styles } from "./styles";
 import { deg, Note, Press, Row, VerdictBox, watts, type Act } from "./ui";
-import { installVersion } from "./update";
+import { installVersion, SendOnly } from "./update";
 
 const BUTTONS: [id: string, name: string, does: string][] = [
   ["profile", "New fan profile", "Only the new fan curve test."],
@@ -70,12 +70,25 @@ const LIGHT_MS = 5, HEAVY_MS = 24;
 function Heavy({ level, drawn }: { level: number; drawn: { current: boolean } }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [no, setNo] = useState(false);
+  // The same picture goes on when it gets heavier. A canvas gives its drawing context only once: after it was
+  // given back, everything asked of it is null, and that took the whole page down on a real Legion Go.
+  const wanted = useRef(level);
+  wanted.current = level;
   useEffect(() => {
+    try {
+      return start();
+    } catch (e) {
+      console.error("Steamy Power: the graphics test could not draw", e);
+      setNo(true);
+    }
+  }, []);
+  const start = () => {
     const gl = canvas.current?.getContext("webgl", { powerPreference: "high-performance" });
-    if (!gl) return setNo(true);
-    const program = gl.createProgram()!;
+    const program = gl?.createProgram();
+    if (!gl || !program) return setNo(true);
     for (const [kind, text] of [[gl.VERTEX_SHADER, "attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }"], [gl.FRAGMENT_SHADER, SHADER]] as const) {
-      const shader = gl.createShader(kind)!;
+      const shader = gl.createShader(kind);
+      if (!shader) return setNo(true);
       gl.shaderSource(shader, text);
       gl.compileShader(shader);
       gl.attachShader(program, shader);
@@ -91,12 +104,16 @@ function Heavy({ level, drawn }: { level: number; drawn: { current: boolean } })
     const pixel = new Uint8Array(4);
     let work = 20, frame = 0;
     const draw = (now: number) => {
+      if (gl.isContextLost()) {
+        drawn.current = false;
+        return setNo(true);
+      }
       const began = performance.now();
       gl.uniform1f(gl.getUniformLocation(program, "t"), now / 1000);
       gl.uniform1i(gl.getUniformLocation(program, "n"), Math.round(work));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);      // waits until it is really drawn
-      const took = performance.now() - began, goal = level > 1 ? HEAVY_MS : LIGHT_MS;
+      const took = performance.now() - began, goal = wanted.current > 1 ? HEAVY_MS : LIGHT_MS;
       work = Math.max(5, Math.min(4000, work * Math.max(0.5, Math.min(1.2, goal / Math.max(1, took)))));
       drawn.current = true;
       frame = requestAnimationFrame(draw);
@@ -107,7 +124,7 @@ function Heavy({ level, drawn }: { level: number; drawn: { current: boolean } })
       drawn.current = false;
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     };
-  }, [level]);
+  };
   return no ? <div className="sl-note">This page can't draw it.</div> : <canvas ref={canvas} width={512} height={512} style={{ width: "100%", height: 120, marginTop: 10, borderRadius: 8 }} />;
 }
 
@@ -138,7 +155,11 @@ function Running({ lab, drawn }: { lab: Lab; drawn: { current: boolean } }) {
           <div style={{ width: 40, height: 40, margin: "12px auto 0", borderRadius: "50%", border: "5px solid #ffa64d", borderTopColor: "transparent", animation: "sl-lab 1s linear infinite" }} />
         </>
       )}
-      {lab.draw > 0 && <Heavy level={lab.draw} drawn={drawn} />}
+      {lab.draw > 0 && (
+        <Guard>
+          <Heavy level={lab.draw} drawn={drawn} />
+        </Guard>
+      )}
     </div>
   );
 }
@@ -419,7 +440,9 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
             </Row>
             {button("stop", "Stop", () => void api.stopTests().then(look, look))}
             <Row>
-              <Done lab={lab} />
+              <Guard>
+                <Done lab={lab} />
+              </Guard>
             </Row>
           </>
         ) : asking ? (
@@ -430,7 +453,9 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
             {/* Somebody who comes back after half an hour should not have to look for it. */}
             {lab.numbers > 0 && (
               <Row>
-                <Report />
+                <Guard instead={<SendOnly />}>
+                  <Report />
+                </Guard>
               </Row>
             )}
             {lab.left > 0 && button("left", `Go on where it stopped (${lab.left} left)`, () => ask("left"), "Everything before that is saved.")}
@@ -438,14 +463,20 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
             {lab.charger && <Note>Best is without the charger, because then the battery measures the power too. If the battery is low, leave it in.</Note>}
             {BUTTONS.filter(([id]) => lab.minutes[id]).map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}
             <Row>
-              <Done lab={lab} />
+              <Guard>
+                <Done lab={lab} />
+              </Guard>
             </Row>
             <Row>
-              <Cleaning lab={lab} again={() => ask("all", true)} mark={(yes) => void api.markCleaned(yes).then(look, look)} />
+              <Guard>
+                <Cleaning lab={lab} again={() => ask("all", true)} mark={(yes) => void api.markCleaned(yes).then(look, look)} />
+              </Guard>
             </Row>
             {lab.numbers === 0 && (
               <Row>
-                <Report />
+                <Guard instead={<SendOnly />}>
+                  <Report />
+                </Guard>
               </Row>
             )}
             {button("thanks", "What is this?", () => openThanks())}

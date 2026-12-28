@@ -2,7 +2,7 @@
 // Five presses on the version under "About this app" open it. Only in English, because nobody
 // comes here by accident.
 import { ConfirmModal, Focusable, showModal, TextField } from "@decky/ui";
-import { useEffect, useRef, useState } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { FaChevronRight, FaFlask } from "react-icons/fa";
 import { api, type Results, type State } from "./api";
 import { T } from "./strings";
@@ -26,6 +26,20 @@ const NOT_SENT: Record<string, string> = {
   full: "The mailbox is full right now. Your report stays here, please try again another day.",
   no_access: "This account may not write to the private results. Is it the right one?",
 };
+
+/** A mistake in one part of the page must not take the rest with it, above all not Send report and Stop. */
+export class Guard extends Component<{ children: ReactNode; instead?: ReactNode }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError() {
+    return { broken: true };
+  }
+  componentDidCatch(e: unknown) {
+    console.error("Steamy Power: a part of the test page could not be shown", e);
+  }
+  render() {
+    return this.state.broken ? this.props.instead ?? null : this.props.children;
+  }
+}
 
 async function openReport() {
   const text = await api.labReport();
@@ -92,7 +106,8 @@ export function Report() {
       )}
       {r.unsent > 0 && !r.recording && !r.code && !r.busy && (
         <div style={{ marginTop: 10 }}>
-          <TextField label="What does not work well, or why did you want to help? (optional)" value={note} onChange={(e) => setNote(e.target.value.slice(0, 1000))} />
+          {/* Decky looks for it in Steam's own code, and a new Steam can hide it. */}
+          {TextField && <TextField label="What does not work well, or why did you want to help? (optional)" value={note} onChange={(e) => setNote(e.target.value.slice(0, 1000))} />}
           <div className="sl-note">Please leave out names and other personal details.</div>
         </div>
       )}
