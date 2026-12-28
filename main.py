@@ -215,7 +215,7 @@ class Plugin:
         self._doing = False                     # the fan profile test runs as one of them
         self._lab_test, self._break_since, self._page_at, self._page, self._keeping = None, None, -1e9, 0, False
         self._tries, self.plan, self.answers, self._facts, self._saved_at, self._saved = {}, set(), None, None, 0, 0
-        self.burst = lab.Burst(self.sys)
+        self.burst, self.drawn = lab.Burst(self.sys), []
         self.handout = handout.Handout(lambda: self.recorder.runs)
         self.saver = Saver(self.sys, os.path.join(RUNTIME, "battery-saver.json"), decky.logger.error)
         self.sensors, self.history = {}, deque(maxlen=300)
@@ -1074,10 +1074,10 @@ class Plugin:
     async def _keep_run(self, over):
         try:
             before = self._facts or {}
-            facts = {**await self._report_data(), "power before the tests": before.get("power")} if over else before
+            facts = {**await self._report_data(), "power before the tests": before.get("power"), "more about it": before.get("more about it")} if over else before
             self.recorder.keep({
                 "version": own_version(), "ended": "running" if not over else self.done[-1]["ended"] if self.done else self.tune.last,
-                "tests": list(self.done), "left": self._tests_left(), "bursts": self.burst.found, "report": facts,
+                "tests": list(self.done), "left": self._tests_left(), "bursts": self.burst.found, "graphics": self.drawn, "report": facts,
                 "events": self._events()[-200:], "answers": self.answers}, over)
             if over and self.cleaned.add(self.recorder.last):
                 self._compare_last()
@@ -1136,7 +1136,9 @@ class Plugin:
             return
         if self._doing and not self.tune.running:
             self._doing = False
-            self._ended(lab.PROFILE, self.tune.last, points=self.tune.points, steps=self.tune.result and self.tune.result["steps"])
+            # When it really slept, nothing is left to do. Otherwise only one look came late.
+            why = "stalled" if self.tune.last == "slept" and self.todo else self.tune.last
+            self._ended(lab.PROFILE, why, points=self.tune.points, steps=self.tune.result and self.tune.result["steps"])
         if self.tune.running or not self.todo:
             self._break_since = None
             return
@@ -1169,10 +1171,24 @@ class Plugin:
         """What the page has to do for it. It may not be there, then the recording says so."""
         if self.lab.shows("burst"):
             self.burst.begin(self.lab.test, self.lab.part)
+        self._graphics_look(self.lab.test, self.lab.part)
         if self.lab.shows("closed"):
             await decky.emit("lab_page", False)
         elif (self.lab.shows("draw") or self.lab.shows("moving")) and time.monotonic() - self._page_at > 3:
             await decky.emit("lab_page", True)
+
+    def _graphics_look(self, test, part):
+        """Which program lets the graphics work when nobody plays."""
+        if test in ("rest", "closed"):
+            self.tasks.append(asyncio.get_running_loop().create_task(self._look_at_graphics(test, part)))
+
+    async def _look_at_graphics(self, test, part):
+        try:
+            began = time.monotonic()
+            found = await asyncio.to_thread(lab.graphics_time, self.sys)
+            self.drawn.append({"test": test, "part": part, "at": round(began, 1), "took": round(time.monotonic() - began, 2), "ns": found})
+        except Exception:
+            decky.logger.exception("the graphics could not be looked at")
 
     def _ended(self, test, why, **more):
         self.done.append({"test": test, "ended": why, **more})
@@ -1185,6 +1201,8 @@ class Plugin:
 
     async def _lab_news(self, news, before):
         if self.lab.running:
+            if self.fan.gave_up:
+                self.fan.reset(time.monotonic())
             after = self.now
             if before.parts() != after.parts() or before["power"] != after["power"]:
                 await self._hand_over(before)
@@ -1192,6 +1210,7 @@ class Plugin:
             return
         test = self._lab_test
         self._ended(test, news)
+        self._graphics_look(test, "over")
         self._measured(before)
         await decky.emit("lab", news)
         if test == "closed":
@@ -1215,11 +1234,16 @@ class Plugin:
             return no
         if which == "all" and not self.sensors["ac_online"] and (self.sensors["battery_pct"] or 0) < lab.ALL_BATTERY:
             return "battery_all"
-        self._facts = await self._report_data()
+        try:
+            more = await asyncio.to_thread(lab.details, self.sys, decky.DECKY_USER_HOME)
+        except Exception:
+            decky.logger.exception("the details could not be read")
+            more = None
+        self._facts = {**await self._report_data(), "more about it": more}
         self._off_at, self._break_since, self._doing = None, None, False
         self.answers, self.lab.tests = answers, stages
         self.plan = set(tests) if which == "all" else {*tests, *before}
-        self.done, self.todo, self._tries, self.burst.found = [], deque(tests), {}, []
+        self.done, self.todo, self._tries, self.burst.found, self.drawn = [], deque(tests), {}, [], []
         self._saved_at, self._saved = time.monotonic(), 0
         await decky.emit("lab", "started")
         return "started"

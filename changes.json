@@ -1,5 +1,16 @@
 [
   {
+    "version": "3.9.0-alpha.6",
+    "date": "2026-12-28",
+    "changes": [
+      "One fault no longer ends the whole run: a slow moment, a missing number or a fan that does not follow only costs that one part.",
+      "The screen now also stays on while the charger is plugged in.",
+      "More details: which program keeps the graphics busy, longer looks at each fan speed, and where the heat ends up when it has time.",
+      "The report to send is at the top of the page when the run is over.",
+      "What to do: close your game, press Run everything, leave the handheld alone until it is done, then press Send report."
+    ]
+  },
+  {
     "version": "3.9.0-alpha.5",
     "date": "2026-12-28",
     "changes": [

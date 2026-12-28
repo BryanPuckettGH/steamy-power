@@ -128,7 +128,7 @@ def test_a_game_ends_all_of_it(tmp_path, monkeypatch):
     go(work)
 
 
-@pytest.mark.parametrize("which, percent, said", [("all", 40, "battery_all"), ("fan", 40, "started"), ("fan", 10, "battery"), ("x", 80, "unavailable")])
+@pytest.mark.parametrize("which, percent, said", [("all", 39, "battery_all"), ("fan", 40, "started"), ("fan", 10, "battery"), ("x", 80, "unavailable")])
 def test_before_it_starts(tmp_path, monkeypatch, which, percent, said):
     async def work():
         h = Run(tmp_path, monkeypatch)
@@ -292,3 +292,66 @@ def test_too_warm():
 @pytest.mark.parametrize("wrong", [None, {}, {**ANSWERS, "fan": "x"}, {**ANSWERS, "room_f": 300}, {**ANSWERS, "room_f": "69"}])
 def test_answers(wrong):
     assert lab.answers(wrong) is None and lab.answers({**ANSWERS, "name": "x"}) == ANSWERS
+
+
+def looks(test="heat"):
+    t = lab.Lab(Load())
+    t.begin(test, 0, False)
+    return t, lambda now, temp=50, **kw: t.look(now, {"control_temp": temp, "apu_w": 8, "ac_online": False}, **kw)
+
+
+def test_one_late_look_or_a_missing_number_ends_nothing():
+    t, look = looks()
+    assert look(1) is None and look(30) is None and t.running
+    assert [look(n, None) for n in range(31, 35)] == [None] * 4 and look(35) is None
+    assert [look(n, None) for n in range(36, 42)] == [None] * 5 + ["unreadable"]
+
+
+def test_a_fan_that_does_not_follow_costs_one_part():
+    t, look = looks()
+    assert look(1, fan_lost=True) == "next" and t.at == 1 and look(2) is None
+    assert look(3, fan_lost=True) == "next" and look(4, fan_lost=True) == "fan"
+
+
+def test_a_fan_lost_in_the_real_thing(tmp_path, monkeypatch):
+    async def work():
+        h = Run(tmp_path, monkeypatch)
+        assert await h.begin("heat") == "started"
+        for _ in range(5):
+            await h.second()
+        h.p.fan.give_up("mismatch")
+        await h.second()
+        assert h.p.lab.at == 1 and h.p.fan.gave_up is None
+        await h.until_over()
+        assert h.p.done[0] == {"test": "heat", "ended": "finished"} and h.all_back()
+    go(work)
+
+
+def test_a_late_look_in_the_fan_profile(tmp_path, monkeypatch):
+    async def work():
+        h = Run(tmp_path, monkeypatch)
+        assert await h.begin("all") == "started"
+        while not h.p.tune.running:
+            await h.second()
+        h.p.tune.end("slept")
+        await h.second()
+        assert h.p.done[-1]["ended"] == "stalled" and h.p.todo[-1] == lab.PROFILE and h.p.lab.test == "heat"
+        await h.p.stop_tests()
+        await h.p._unload()
+    go(work)
+
+
+def test_who_draws(tmp_path):
+    from steamy import hw
+    for pid, name, client, ns in ((10, "gamescope", 1, 500), (11, "steamwebhelper", 2, 70), (12, "steamwebhelper", 2, 70), (13, "bash", 3, None)):
+        folder = tmp_path / f"proc/{pid}/fdinfo"
+        folder.mkdir(parents=True)
+        (tmp_path / f"proc/{pid}/comm").write_text(name + "\n")
+        (folder / "5").write_text("pos:\t0\n" + (f"drm-pdev:\t0000:c2:00.0\ndrm-client-id:\t{client}\ndrm-engine-gfx:\t{ns} ns\n" if ns else ""))
+    supply = tmp_path / "sys/class/power_supply/BAT0"
+    supply.mkdir(parents=True)
+    (supply / "voltage_now").write_text("1")
+    (supply / "serial_number").write_text("SECRET")
+    s = hw.Sys(str(tmp_path))
+    assert lab.graphics_time(s) == {"gamescope": 500, "steamwebhelper": 70}
+    assert lab.details(s, "/home/x")["power supplies"] == {"BAT0/voltage_now": "1"}

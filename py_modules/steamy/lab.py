@@ -9,11 +9,12 @@ Nothing here can't be undone: a fan speed, one of the app's power choices, and w
 the graphics. A stage that gets too warm is cut short and cooled down first.
 """
 
+import os
 import threading
 import time
 
 from .fan import STEP_TEMPS
-from .fantune import LONGEST_S, NEVER_C, RUSH_C, STOP_S, steer
+from .fantune import NEVER_C, RUSH_C, STOP_S, steer
 
 COOL_C, COOL_S = 60, 90      # after a cut the next stage waits until it is this cool, but no longer than this
 BREAK_C, BREAK_S = 55, 90    # the same between two tests
@@ -34,16 +35,21 @@ def heat(watts, fans, power="middle"):
     return [stage(f"{watts} W, fan {v}%", 45, v, watts, power=power) for v in fans]
 
 
+SETTLE = 120                 # seconds, for the one stage that shows where the heat ends up when it has time
+
+
 TESTS = {
     # Where do the watts come from when nobody plays?
     "rest": [stage("own settings", 25, own=True, burst=True), stage("page stands still", 30, 30, burst=True),
-             stage("something moves", 30, 30, moving=True, burst=True), stage("still again", 25, 30)],
+             stage("something moves", 30, 30, moving=True, burst=True), stage("still again", 25, 30),
+             stage("still, few watts allowed", 25, 30, power="indie", burst=True)],
     # Does it turn as fast as asked, up and down, and how slow can it go?
     "fan": [stage(f"fan {v}%{way}", s, v) for v, s, way in (
-        (40, 12, ""), (20, 12, ""), (15, 12, ""), (10, 15, ""), (15, 12, " again"), (20, 12, " up"), (30, 12, ""), (50, 12, ""), (60, 12, ""), (70, 12, ""),
-        (80, 12, ""), (100, 15, ""), (60, 12, " down"), (30, 12, " down"), (20, 15, " down"))],
+        (40, 20, ""), (20, 20, ""), (15, 18, ""), (10, 18, ""), (15, 15, " again"), (20, 15, " up"), (30, 18, ""), (50, 18, ""), (60, 15, ""), (70, 15, ""),
+        (80, 15, ""), (100, 20, ""), (60, 20, " down"), (30, 20, " down"), (20, 20, " down"))],
     # How warm does which load get with which fan? First the fast one, so that it only gets warmer.
-    "heat": [*heat(8, (50, 20)), *heat(15, (80, 50, 30)), stage("then no load, 30%", 50, 30), *heat(22, (100, 70, 50), "aaa"),
+    # With 8 W only that much is allowed, too: where something else uses more by itself, there would be no such stage.
+    "heat": [*heat(8, (50, 20), "indie"), *heat(15, (80,)), stage("15 W, fan 50%, long", SETTLE, 50, 15), *heat(15, (30,)), stage("then no load, 30%", 50, 30), *heat(22, (100, 70, 50), "aaa"),
              stage("then no load, 100%", 40, 100)],
     # How steady is it, and how many watts come from how much work?
     "load": [stage(f"work {round(s * 100)}%", 15, 70, share=s, burst=True) for s in (0.1, 0.2, 0.35, 0.5, 0.75)]
@@ -67,9 +73,11 @@ ALL = ("rest", PROFILE, "heat", "fan", "graphics", "load", "device", "power", "c
 BUTTONS = {"all": ALL, "rest": ("rest", "closed"), "fan": ("fan", "device"), "heat": ("heat", "load", "power"), "graphics": ("graphics",),
            PROFILE: (PROFILE,)}
 NO_WATTS = 25.0              # where no sensor tells the watts, all work counts as this many
-ALL_BATTERY = 50             # percent for all of them without the charger
+ALL_BATTERY = 40             # percent for all of them without the charger
 TRIES = 2                    # for a test that the charger, or a warm handheld, got in the way of
-AGAIN = ("charger", "not_ready", "error")
+AGAIN = ("charger", "not_ready", "error", "stalled")
+BLIND_S = 5                  # so long the temperature may be missing: the fan is at full speed meanwhile
+FAN_TRIES = 3                # so often a stage is given up because the fan did not follow, before the test is
 STOPS = ("cancelled", "game", "slept", "changed", "interrupted")      # somebody wants the handheld. Anything else: on to the next one
 
 
@@ -145,16 +153,25 @@ class Lab:
     def begin(self, test, now, plugged):
         self.test, self.at, self.since, self._seen = test, 0, now, now
         self.plugged, self.cooling, self.rows = bool(plugged), False, []
+        self._blind, self._lost = None, 0
         self.load.start()
 
     def look(self, now, s, game=False, fan_lost=False):
-        """Once a second. "next" for a new stage, or the reason of the end."""
-        past, self._seen = now - self._seen, now
+        """Once a second. "next" for a new stage, or the reason of the end. A look that comes late is no
+        reason to stop: whether it slept is known from another clock."""
+        self._seen = now
         temp, watts = s.get("control_temp"), s.get("apu_w")
-        for why, true in (("slept", past > LONGEST_S), ("charger", bool(s.get("ac_online")) != self.plugged), ("game", game),
-                          ("fan", fan_lost), ("unreadable", temp is None)):
+        for why, true in (("charger", bool(s.get("ac_online")) != self.plugged), ("game", game)):
             if true:
                 return self.end(why)
+        if temp is None:
+            self.load.share = 0.0
+            self._blind = self._blind or now
+            return self.end("unreadable") if now - self._blind >= BLIND_S else None
+        self._blind = None
+        if fan_lost:             # the other speeds may still work
+            self._lost += 1
+            return self.end("fan") if self._lost >= FAN_TRIES else self._next(now)
         if temp >= NEVER_C:
             return self.end("hot")
         self.rows = self.rows[-60:] + [(now, temp, watts or 0)]
@@ -211,6 +228,40 @@ class Burst:
             self.found.append({"test": test, "part": part, "files": self.files, "rows": rows})
         finally:
             self._on = False
+
+
+def graphics_time(sys_):
+    """{program: nanoseconds the graphics chip has worked for it}, by the kernel's own count. It reads some
+    thousand small files, so only now and then, and not in the loop that steers the fan."""
+    found, seen = {}, set()
+    for path in sys_.glob("/proc/[0-9]*/fdinfo/*"):
+        text = sys_.read(path) or ""
+        if "drm-engine-gfx" not in text:
+            continue
+        lines = dict(line.split(":", 1) for line in text.splitlines() if ":" in line)
+        who = lines.get("drm-pdev"), lines.get("drm-client-id")
+        used = (lines.get("drm-engine-gfx") or "").split()
+        if who in seen or not used or not used[0].isdigit():
+            continue
+        seen.add(who)
+        name = (sys_.read(f"/proc/{path.split('/')[2]}/comm") or "?").strip()
+        found[name] = found.get(name, 0) + int(used[0])
+    return found
+
+
+SUPPLY = ("type", "status", "online", "present", "health", "technology", "cycle_count", "capacity_level", "usb_type", "charge_type*", "charge_control_*",
+          "charge_behaviour", "voltage_*", "current_*", "power_*", "energy_*", "charge_full*", "charge_now", "temp*", "time_to_*", "alarm")
+STREAMING = (".local/share/Steam/ubuntu12_32/streaming_client", ".local/share/Steam/ubuntu12_64/streaming_client",
+             ".local/share/Steam/steamrt64/streaming_client")
+
+
+def details(sys_, home):
+    """What other parts of this app will want to know about this handheld, and cannot ask for later. No serial number."""
+    supplies = {f"{d.rsplit('/', 1)[1]}/{f.rsplit('/', 1)[1]}": sys_.read(f) for d in sys_.glob("/sys/class/power_supply/*")
+                if sys_.read(f"{d}/scope") != "Device" for p in SUPPLY for f in sys_.glob(f"{d}/{p}")}
+    return {"power supplies": supplies, "lights": sorted(f.rsplit("/", 1)[1] for f in sys_.glob("/sys/class/leds/*") if "input" not in f),
+            "Steam's streaming program": [f for f in STREAMING if sys_.exists(os.path.join(home, f))],
+            "kernel": sys_.read("/proc/sys/kernel/osrelease"), "screen timing": sys_.read("/sys/class/drm/card0-eDP-1/modes") or sys_.read("/sys/class/drm/card1-eDP-1/modes")}
 
 
 class Everything:

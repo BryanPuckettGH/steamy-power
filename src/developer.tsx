@@ -67,7 +67,7 @@ export function Report() {
   return (
     <div className="sl-card" style={{ marginTop: 12 }}>
       <div style={{ fontSize: 15, fontWeight: 700 }}>
-        {r.recording ? "Recording the test" : !run ? "No test to send yet" : !r.unsent ? "Everything is sent" : r.unsent === 1 ? "1 report is ready to send" : `${r.unsent} reports are ready to send`}
+        {r.recording ? "Recording the test" : !run ? "No test to send yet" : !r.unsent ? "Everything is sent. Thank you!" : r.unsent === 1 ? "1 report is ready to send" : `${r.unsent} reports are ready to send`}
       </div>
       {run && !r.recording && <div className="sl-note" style={{ marginTop: 6 }}>{`Last test: ${new Date(run.at * 1000).toLocaleString(T.locale, { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}.`}</div>}
       {r.code ? (

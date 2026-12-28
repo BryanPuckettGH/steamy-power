@@ -1,9 +1,12 @@
-// Keeps the screen on while the battery test runs. Steam has no call for that, only its own two
-// timers in Settings: the screen going dark, and sleep. Both become "never" and get their old values
+// Keeps the screen on while the battery test runs. Steam has no call for that, only its own
+// timers in Settings: the screen going dark, and sleep, each with and without the charger. They become "never" and get their old values
 // back. Those are kept in the backend first, so that a crash in between cannot lose them.
 import { api, type Timers } from "./api";
 
-const TIMERS: Record<string, number> = { system_idle_suspend_battery_sec: 24003, system_idle_screensaver_battery_sec: 24008 };
+const TIMERS: Record<string, number> = {
+  system_idle_suspend_battery_sec: 24003, system_idle_suspend_ac_sec: 24004,
+  system_idle_screensaver_battery_sec: 24008, system_idle_screensaver_ac_sec: 24009,
+};
 
 type Steam = {
   settingsStore?: { clientSettings?: Record<string, unknown> };

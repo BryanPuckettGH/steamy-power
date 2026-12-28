@@ -2,6 +2,7 @@
 // Only in English, like the developer page.
 import { ButtonItem, ConfirmModal, Focusable, Navigation, PanelSection, QuickAccessTab, showModal, SliderField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
+import { staysOn } from "./awake";
 import { api, type Cleaned, type Lab, type LabAnswers, type LabNumbers, type State } from "./api";
 import { LOCKED, Report, why } from "./developer";
 import { KidBanner } from "./kid";
@@ -27,7 +28,7 @@ const COMPARED = ["all", "left", "heat"];
 
 const CANT: Record<string, string> = {
   battery: "The battery needs at least 20%, or plug in the charger.",
-  battery_all: "All tests together need at least 50% battery, or the charger plugged in.",
+  battery_all: "All tests together need at least 40% battery, or the charger plugged in.",
   game: "Close the game first.",
   busy: "Another test is still finishing. Wait a few seconds and press again.",
 };
@@ -41,6 +42,7 @@ const ENDED: Record<string, string> = {
   running: "running",
   not_ready: "skipped, it was too warm",
   error: "skipped, something went wrong",
+  stalled: "skipped, the handheld was too busy",
   unreadable: "skipped, a sensor gave nothing",
   slept: "ended, it went to sleep",
   changed: "ended, a setting was changed",
@@ -126,7 +128,8 @@ function Running({ lab, drawn }: { lab: Lab; drawn: { current: boolean } }) {
       <div className="sl-note" style={{ marginTop: 6 }}>
         {lab.part && <div>{`Now: ${lab.part}`}</div>}
         <div>{`${watts(lab.watts)}, ${deg(lab.temp)}C, fan ${lab.rpm ?? "–"} RPM`}</div>
-        <div>{`Still ${time(lab.left_s)}. Leave this page open, and don't use or charge the handheld. The page closes and opens by itself once.`}</div>
+        <div>{`Still ${time(lab.left_s)}. Leave this page open and leave the handheld alone. If the charger is in, leave it in. If it is out, leave it out. Near the end this page closes and opens by itself.`}</div>
+        {staysOn() === false && <div style={{ color: "#ffa64d", marginTop: 6 }}>{T.batteryTest.asleep}</div>}
       </div>
       {/* Nothing else here moves: drawing it again and again uses power, and this measures how much. */}
       {lab.moving && (
@@ -329,7 +332,7 @@ function Thanks({ close }: { close: () => void }) {
       <div className="sl sl-scroll" style={{ fontSize: 15, lineHeight: 1.5 }}>
         <Styles />
         <p style={{ marginTop: 0 }}>I started this for my kids, and it has turned into something much bigger. I love how much support this project is getting. I only own a Legion Go, but I want Steamy to work just as well on your handheld. That is where you come in.</p>
-        <p><b>Please press Run everything.</b> That helps the most. It takes up to 30 minutes, and you leave the handheld alone while it runs. Then press Send report.</p>
+        <p><b>Please press Run everything.</b> That helps the most. It takes 20 to 35 minutes, and you leave the handheld alone while it runs. Then press Send report.</p>
         <p>When you are done, press <b>Back to the normal version</b>. Your own settings come back too.</p>
         <p><b>Is your fan dusty?</b> Then this is for you too. Run everything once, clean the fan, and run everything again. Steamy shows you what the cleaning changed: how much cooler it stays, or how much slower the fan can run.</p>
         <p style={{ marginBottom: 0 }}>Bryan</p>
@@ -424,9 +427,15 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
         ) : (
           <>
             {note && <Note warn>{note}</Note>}
+            {/* Somebody who comes back after half an hour should not have to look for it. */}
+            {lab.numbers > 0 && (
+              <Row>
+                <Report />
+              </Row>
+            )}
             {lab.left > 0 && button("left", `Go on where it stopped (${lab.left} left)`, () => ask("left"), "Everything before that is saved.")}
-            {button("all", "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. This is the one that helps the most. It saves after every part.`)}
-            {lab.charger && <Note>Better without the charger: then the battery measures the power too.</Note>}
+            {button("all", "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. This is the one that helps the most. Close your game first. The battery should be at 40% or more.`)}
+            {lab.charger && <Note>Best is without the charger, because then the battery measures the power too. If the battery is low, leave it in.</Note>}
             {BUTTONS.filter(([id]) => lab.minutes[id]).map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}
             <Row>
               <Done lab={lab} />
@@ -434,9 +443,11 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
             <Row>
               <Cleaning lab={lab} again={() => ask("all", true)} mark={(yes) => void api.markCleaned(yes).then(look, look)} />
             </Row>
-            <Row>
-              <Report />
-            </Row>
+            {lab.numbers === 0 && (
+              <Row>
+                <Report />
+              </Row>
+            )}
             {button("thanks", "What is this?", () => openThanks())}
             {lab.numbers > 0 && button("numbers", "Show the numbers", () => void openNumbers(), "All on one screen, for a photo.")}
             {newer && button("newer", `Get test version ${newer}`, () => void install("test"))}
