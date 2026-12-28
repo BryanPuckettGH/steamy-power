@@ -166,6 +166,40 @@ export function BackToStable() {
   );
 }
 
+/** Send report with nothing around it that could break. */
+export function SendOnly() {
+  const [note, setNote] = useState<string | null>(null);
+  const [left, setLeft] = useState(0);
+  const [testing, setTesting] = useState(false);
+  useEffect(() => {
+    let here = true;
+    const look = async () => {
+      const r = await api.resultsState().catch(() => null);
+      if (!here || !r) return;
+      setLeft(r.unsent);
+      setTesting(r.recording);
+      if (r.busy) setNote("Sending...");
+      else if (r.error) setNote("It could not be sent. Check the Wi-Fi and press it again.");
+      else if (r.unsent === 0) setNote((v) => (v === null ? null : "It is sent. Thank you!"));
+    };
+    void look();
+    const timer = setInterval(() => void look(), 1000);
+    return () => {
+      here = false;
+      clearInterval(timer);
+    };
+  }, []);
+  if (testing) return <Note>The test is still running, also without this page. Leave the handheld alone. When it is done, Send report appears here.</Note>;
+  if (!left && note === null) return null;
+  return (
+    <Row>
+      <ButtonItem layout="below" disabled={!left} description={note ?? "The results are saved on this handheld."} onClick={() => void api.sendResults("")}>
+        Send report
+      </ButtonItem>
+    </Row>
+  );
+}
+
 /** Keeps a mistake in our own screens away from Decky's error page, whose buttons
  * include removing the plugin. */
 export class SafePage extends Component<{ children: ReactNode }, { broken: boolean }> {
@@ -179,6 +213,16 @@ export class SafePage extends Component<{ children: ReactNode }, { broken: boole
   render() {
     return this.state.broken ? (
       <PanelSection>
+        {BUILT.includes("-") && (
+          <>
+            <SendOnly />
+            <Row>
+              <ButtonItem layout="below" description="Nothing is lost by that." onClick={() => this.setState({ broken: false })}>
+                Show the page again
+              </ButtonItem>
+            </Row>
+          </>
+        )}
         <RestartPage text={T.update.broken} />
         {BUILT.includes("-") && <BackToStable />}
       </PanelSection>

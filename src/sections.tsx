@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, type HistoryPoint, type State } from "./api";
 import { openBackups } from "./backup";
 import { BatteryButton } from "./batterypage";
+import { DiagnosticRow } from "./diagnostic";
 import { CoolingButton } from "./coolingtest";
 import { HistoryChart } from "./charts";
 import { FanTestButton } from "./fantest";
@@ -127,65 +128,73 @@ export function HelpSection({ state, act, refresh }: { state: State; act: Act; r
           </div>
         </Row>
       )}
-      {state.handheld.id === "go1" && (
+      <Group title={H.groups.tests}>
+        {/* Not where nobody needs it any more. */}
+        {!state.is_test && (!state.diagnostic.measured || state.diagnostic.running) && <DiagnosticRow state={state} />}
+        <CoolingButton state={state} />
+        <FanTestButton state={state} refresh={refresh} />
+      </Group>
+      <Group title={H.groups.wrong}>
+        {state.handheld.id === "go1" && (
+          <Row>
+            <ButtonItem
+              layout="below"
+              description={diag.running ? progress(diag.stage, diag.done) : H.checkHelp}
+              disabled={!state.ec_ok}
+              onClick={() =>
+                diag.running ? act(api.stopDiagnosis()) : say(api.startDiagnosis().then((r) => H.checkStart[r] ?? null))
+              }
+            >
+              {diag.running ? H.checkStop : H.check}
+            </ButtonItem>
+          </Row>
+        )}
         <Row>
-          <ButtonItem
-            layout="below"
-            description={diag.running ? progress(diag.stage, diag.done) : H.checkHelp}
-            disabled={!state.ec_ok}
-            onClick={() =>
-              diag.running ? act(api.stopDiagnosis()) : say(api.startDiagnosis().then((r) => H.checkStart[r] ?? null))
-            }
-          >
-            {diag.running ? H.checkStop : H.check}
+          <ButtonItem layout="below" description={state.handheld.tested ? H.reportHelp : H.reportHelpNew} onClick={() => say(api.saveReport().then(H.reportSaved))}>
+            {H.report}
           </ButtonItem>
         </Row>
-      )}
-      <CoolingButton state={state} />
-      <FanTestButton state={state} refresh={refresh} />
-      <Row>
-        <ButtonItem layout="below" description={state.handheld.tested ? H.reportHelp : H.reportHelpNew} onClick={() => say(api.saveReport().then(H.reportSaved))}>
-          {H.report}
-        </ButtonItem>
-      </Row>
-      {note && <Note>{note}</Note>}
-      {!state.handheld.tested && (
-        <Row>
-          <ButtonItem layout="below" description={T.newcomer.tellHelp(me(state))} onClick={openTell}>
-            {T.newcomer.tell}
-          </ButtonItem>
-        </Row>
-      )}
-      {bios && <Note warn={bios.warn}>{bios.text}</Note>}
-      {can.lights && (
-        <Row>
-          <div className="sl-card" style={{ marginTop: 8 }}>
-            <div className="sl-metric-label" style={{ marginBottom: 6 }}>{H.lightTitle}</div>
-            {powerLights().map(([color, text]) => (
-              <div key={text} className="sl-note">
-                <span className="sl-dot" style={{ background: color }} />
-                {text}
-              </div>
-            ))}
-            {state.mode_change && (
-              <div className="sl-note" style={{ marginTop: 6 }}>
-                {modeChanged(state.mode_change)}
-              </div>
-            )}
-            {state.steamos_mode === "custom" && (
-              <div className="sl-note" style={{ marginTop: 6 }}>{H.steamosMode}</div>
-            )}
-          </div>
-        </Row>
-      )}
-      {heard && <Note>{heard}</Note>}
-      {!state.kid.locked && (
-        <Row>
-          <ButtonItem layout="below" onClick={() => openWelcome(state, refresh)}>
-            {T.welcome.again}
-          </ButtonItem>
-        </Row>
-      )}
+        {note && <Note>{note}</Note>}
+        {!state.handheld.tested && (
+          <Row>
+            <ButtonItem layout="below" description={T.newcomer.tellHelp(me(state))} onClick={openTell}>
+              {T.newcomer.tell}
+            </ButtonItem>
+          </Row>
+        )}
+      </Group>
+      <Group title={H.groups.know}>
+        {bios && <Note warn={bios.warn}>{bios.text}</Note>}
+        {can.lights && (
+          <Row>
+            <div className="sl-card" style={{ marginTop: 8 }}>
+              <div className="sl-metric-label" style={{ marginBottom: 6 }}>{H.lightTitle}</div>
+              {powerLights().map(([color, text]) => (
+                <div key={text} className="sl-note">
+                  <span className="sl-dot" style={{ background: color }} />
+                  {text}
+                </div>
+              ))}
+              {state.mode_change && (
+                <div className="sl-note" style={{ marginTop: 6 }}>
+                  {modeChanged(state.mode_change)}
+                </div>
+              )}
+              {state.steamos_mode === "custom" && (
+                <div className="sl-note" style={{ marginTop: 6 }}>{H.steamosMode}</div>
+              )}
+            </div>
+          </Row>
+        )}
+        {heard && <Note>{heard}</Note>}
+        {!state.kid.locked && (
+          <Row>
+            <ButtonItem layout="below" onClick={() => openWelcome(state, refresh)}>
+              {T.welcome.again}
+            </ButtonItem>
+          </Row>
+        )}
+      </Group>
     </>
   );
 }

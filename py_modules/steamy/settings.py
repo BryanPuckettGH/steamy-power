@@ -43,6 +43,7 @@ DEFAULTS = {
     "counted": False,           # see counter.py
     "counted_version": None,    # the version that was counted last
     "developer": False,         # the page with test versions, see _version_view in main.py
+    "invited": None,            # the handheld on which somebody has seen the window about the full diagnostic
     "welcomed": None,           # the handheld on which somebody has seen the welcome window
     # Choices per situation. None: nothing was ever changed there, so "battery" and
     # "charger" follow each other.
@@ -151,7 +152,7 @@ def clean(raw):
         if isinstance(raw.get(k), bool):
             s[k] = raw[k]
     s["works"] = raw.get("works") if isinstance(raw.get("works"), bool) else None
-    for k in ("handheld", "welcomed", "counted_version"):
+    for k in ("handheld", "invited", "welcomed", "counted_version"):
         s[k] = raw[k] if isinstance(raw.get(k), str) else None
     s["fan_proof"] = clean_proof(raw.get("fan_proof"))
     s["tuned"] = clean_tuned(raw.get("tuned"))

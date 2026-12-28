@@ -18,6 +18,23 @@ ZIP = ZIPS[NEW]
 VERSION = json.loads((ROOT / "package.json").read_text())["version"]
 
 
+SHIPPED = VERSION
+if update.is_test(VERSION):       # on the branch with test versions: the tests about updates need a normal one
+    VERSION = VERSION.split("-")[0]
+
+
+    def normal(data):
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as old, zipfile.ZipFile(out, "w") as new:
+            for n in old.namelist():
+                new.writestr(n, old.read(n).replace(f'"version": "{SHIPPED}"'.encode(), f'"version": "{VERSION}"'.encode()) if n.endswith("/package.json") else old.read(n))
+        return out.getvalue()
+    REAL, ZIPS = ZIPS, {name: normal(data) for name, data in ZIPS.items()}
+    ZIP = ZIPS[NEW]
+else:
+    REAL = ZIPS
+
+
 def server(version=VERSION, data=ZIP):
     return lambda path: json.dumps({"version": version}).encode() if path == "package.json" else data
 
@@ -108,8 +125,8 @@ def test_bad_updates_never_reach_decky(tmp_path, code, current, fetch):
 @pytest.mark.parametrize("name", [NEW, OLD])
 def test_the_shipped_zips_match_the_source(name):
     """Fails when somebody forgets `pnpm run package`."""
-    update.check_zip(ZIPS[name], VERSION, name, "steamy")
-    with zipfile.ZipFile(io.BytesIO(ZIPS[name])) as z, zipfile.ZipFile(io.BytesIO(ZIPS[NEW])) as new:
+    update.check_zip(REAL[name], SHIPPED, name, "steamy")
+    with zipfile.ZipFile(io.BytesIO(REAL[name])) as z, zipfile.ZipFile(io.BytesIO(REAL[NEW])) as new:
         for f in ("main.py", "package.json", *(str(p.relative_to(ROOT)) for p in (ROOT / "py_modules/steamy").glob("*.py"))):
             assert z.read(f"{name}/{f}") == (ROOT / f).read_bytes(), f
         assert json.loads(z.read(f"{name}/plugin.json")) == {**json.loads((ROOT / "plugin.json").read_text()), "name": name}
@@ -167,8 +184,9 @@ CHANGES = json.loads((ROOT / "changes.json").read_text())
 
 def test_every_version_says_what_changed():
     versions = [v["version"] for v in CHANGES]
-    assert versions[0] == VERSION
-    assert versions == sorted(versions, key=update.parse, reverse=True) and len(set(versions)) == len(versions)
+    assert versions[0] == SHIPPED
+    normal = [v for v in versions if not update.is_test(v)]
+    assert versions[-len(normal):] == normal == sorted(normal, key=update.parse, reverse=True) and len(set(versions)) == len(versions)
     assert all(v["changes"] and len(set(v["changes"])) == len(v["changes"]) for v in CHANGES)
 
 
@@ -214,6 +232,28 @@ def test_a_test_version_and_the_way_back(tmp_path):
     # The normal version that comes out of the tests is an update for a test version, an older one is not.
     assert update.offers("99.0.0", "99.0.0-alpha.2") and update.offers("99.0.1", "99.0.0-alpha.2")
     assert not update.offers(VERSION, "99.0.0-alpha.2")
+
+
+def test_the_newest_test_version_is_always_found(tmp_path, monkeypatch):
+    """GitHub hands out old files by the name of the branch for some minutes, each for itself."""
+    new, old = "a" * 40, "b" * 40
+    refs = f"0043{old} refs/heads/alpha-next\n003e{new} refs/heads/alpha\n003d{old} refs/heads/main\n".encode()
+    seen, files = [], alpha("99.0.0-alpha.2")
+
+    def get(repo, path, branch="main"):
+        seen.append(branch)
+        return (files if branch == new else alpha("99.0.0-alpha.1"))(path)
+    monkeypatch.setattr(update, "_get", get)
+    monkeypatch.setattr(update.newest_commit, "__defaults__", (lambda url, most: refs,))
+    assert update.latest_test()[0] == "99.0.0-alpha.2"
+    assert update.download_test(str(tmp_path), "99.0.0-alpha.1", NEW)["version"] == "99.0.0-alpha.2"
+    assert set(seen) == {new}
+    # Without that answer it still works, as before.
+    def none(url, most):
+        raise update.UpdateError("offline")
+    assert update.newest_commit("alpha", none) is None and update.newest_commit("alp", lambda *a: refs) is None
+    monkeypatch.setattr(update.newest_commit, "__defaults__", (none,))
+    assert update.latest_test()[0] == "99.0.0-alpha.1" and seen[-1] == "alpha"
 
 
 def test_settings_survive_the_tests(tmp_path):
@@ -324,5 +364,6 @@ def test_no_update_in_the_middle_of_a_test(battery, cooling, off_at):
     import main
     p = main.Plugin()
     p.bt, p.ct, p._off_at = types.SimpleNamespace(running=battery), types.SimpleNamespace(running=cooling), off_at
-    p.tune = types.SimpleNamespace(running=False)
+    p.tune = p.lab = types.SimpleNamespace(running=False)
+    p.todo = ()
     assert asyncio.run(p.download_update()) == {"error": "testing"}

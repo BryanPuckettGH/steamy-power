@@ -189,8 +189,10 @@ class BatteryTest:
             self.save()
 
     def keep_timers(self, timers):
-        """What Steam's timers were, before the page switches them off. None: they are back."""
-        if timers is None or self.timers is None:
+        """What Steam's timers were, before the page switches them off. None: they are back.
+        The first value counts: later ones are ours."""
+        timers = timers and {**timers, **(self.timers or {})}
+        if timers != self.timers:
             self.timers = timers
             return self.save()
         return True

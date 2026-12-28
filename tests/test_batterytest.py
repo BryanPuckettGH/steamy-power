@@ -191,6 +191,7 @@ def test_the_power_is_gone(w, sent, boot, reason):
     async def go():
         p = await begin(w)
         await p.battery_test_timers({"system_idle_suspend_battery_sec": 900}, True)
+        await p.battery_test_timers({"system_idle_suspend_battery_sec": 5, "idle_backlight_dim_battery_seconds": 300}, True)
         await drain(w, 30)
         for t in p.tasks:
             t.cancel()
@@ -203,7 +204,7 @@ def test_the_power_is_gone(w, sent, boot, reason):
         r = p.bt.results[-1]
         assert (r["reason"], r["end"]) == (reason, 30) and r["whole"] == pytest.approx(10, abs=0.5)
         assert light(w) == 200 and p.bt.state is None
-        assert await p.battery_test_timers() == {"awake": False, "timers": {"system_idle_suspend_battery_sec": 900}}
+        assert await p.battery_test_timers() == {"awake": False, "timers": {"system_idle_suspend_battery_sec": 900, "idle_backlight_dim_battery_seconds": 300}}
         await p.battery_test_timers(None, True)
         assert await p.battery_test_timers() == {"awake": False, "timers": None} and not os.path.exists(p.bt.path)
         await p._unload()

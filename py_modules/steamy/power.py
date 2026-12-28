@@ -412,6 +412,10 @@ class Power:
             time.sleep(self.delay)
         if self.mode() == "custom" and self._write_rails(o["custom"]):
             self._ours_in_custom(False)
+            if self._brings_watts():
+                # Seen on a real Legion Go: with the next mode right behind them, the chip took these
+                # watts after that mode's own, and used 26 W in Indie, although all files said 8.
+                time.sleep(self.delay * 5)
 
     def _write_rails(self, rails):
         """Old values, kept inside today's limits."""

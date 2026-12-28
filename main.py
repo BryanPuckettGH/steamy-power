@@ -10,6 +10,7 @@ import asyncio
 import copy
 import dataclasses
 import functools
+import math
 import os
 import subprocess
 import threading
@@ -17,7 +18,7 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, fantune, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, streaming, system, update
+from steamy import anyreport, batterytest, charging, cleaned, coolingtest, counter, devices, fantest, fantune, goodbye, handout, handhelds, hw, lab, lowbattery, rename, results, settings as cfg, streaming, system, update
 from steamy.backups import Backups
 from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, easing, situation
 from steamy.curvefan import SLOWEST, CurveFan
@@ -41,6 +42,7 @@ TUG_LIMIT = 6         # corrections within a minute before we stop insisting
 MAX_LOOP_ERRORS = 5
 QUIET_RPM = 4500
 WAKE_LOG_S = 180      # how long the fan is followed closely after waking up
+MEASURED = "go1"      # the owner of this app has this one, and measured it from top to bottom
 COUNT_FIRST_S, COUNT_AGAIN_S = 60, 3600       # when model and version are counted, and how often that is tried without internet
 SETTLED_S = 60        # after a start or a wake-up SteamOS still sets modes by itself
 GAME_SETTLED_S = 15   # the same after a game starts or stops, or the charger changes
@@ -205,6 +207,17 @@ class Plugin:
         self.bt = batterytest.BatteryTest(self.sys, RUNTIME, decky.logger.error)
         self.ct = coolingtest.CoolingTest(RUNTIME, batterytest.Load(), decky.logger.error)
         self.tune, self._tune_work = fantune.FanTune(batterytest.Load()), 0
+        self.recorder = results.Recorder(self.sys, os.path.join(RUNTIME, "last-test.json"))
+        self.cleaned = cleaned.Cleaned(os.path.join(RUNTIME, "before-cleaning.json"), self.recorder.runs)
+        self.sending, self.send_error, self._send_at = None, None, 0
+        self.agreed = False                     # the results may go out by themselves
+        self.lab = lab.Lab(self.tune.load)
+        self.todo, self.done = deque(), []      # tests that are still to come, and how those before ended
+        self._doing = False                     # the fan profile test runs as one of them
+        self._lab_test, self._break_since, self._page_at, self._page, self._keeping = None, None, -1e9, 0, False
+        self._tries, self.plan, self.answers, self._facts, self._saved_at, self._saved = {}, set(), None, None, 0, 0
+        self.burst, self.drawn = lab.Burst(self.sys), []
+        self.handout = handout.Handout(lambda: self.recorder.runs)
         self.saver = Saver(self.sys, os.path.join(RUNTIME, "battery-saver.json"), decky.logger.error)
         self.sensors, self.history = {}, deque(maxlen=300)
         self.rpm = None
@@ -323,6 +336,11 @@ class Plugin:
         self.bt.end("interrupted")
         self.ct.end("interrupted")
         self.tune.end("interrupted")
+        self.todo.clear()
+        self.lab.end("interrupted")
+        await self.handout.stop()
+        if self.sending:
+            self.sending.cancel()
         await self._stop_diagnosis()
         if self.fan_ok:
             self.fan.release()
@@ -393,13 +411,18 @@ class Plugin:
     @property
     def measuring(self):
         """One of the two tests that hold the fan and the power for some minutes."""
-        return self.ct.running or self.tune.running
+        return self.ct.running or self.tune.running or self.lab.running
 
     @property
     def now(self):
         """The choices in use."""
         if self.ct.running:
             return self._for_now({**easing(coolingtest.CHOICE), "sync_fan": False, "preset": CUSTOM, "steps": coolingtest.STEPS}, False)
+        if self.lab.running and not self.lab.own:
+            power = self.lab.stage["power"]
+            choices = {**easing(power), "sync_fan": False} if power else dict(EMPTY)
+            by_itself = self.lab.fan == lab.DEVICE
+            return self._for_now({**choices, "fan_enabled": False} if by_itself else {**choices, "preset": CUSTOM, "steps": self.lab.steps()}, False)
         if self.tune.running:
             return self._for_now({**easing(fantune.CHOICE), "sync_fan": False, "preset": CUSTOM, "steps": self.tune.steps()}, False)
         if self.bt.running:
@@ -546,6 +569,9 @@ class Plugin:
                 await self._watch_off(now, s)
                 await self._watch_cooling(now, s)
                 await self._watch_tune(now, s)
+                await self._watch_lab(now, s)
+                self._record(now, s)
+                self._watch_sending(now)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
                 self._watch_noise(now, temp, s)
@@ -939,7 +965,8 @@ class Plugin:
         if keep:
             clean = timers and {str(k): int(v) for k, v in timers.items() if isinstance(v, int) and v > 0}
             await asyncio.to_thread(self.bt.keep_timers, clean or None)
-        return {"awake": self.bt.running or self.measuring, "timers": self.bt.timers}
+            self._event("screen_timers", **(clean or {"back": True}))
+        return {"awake": self.bt.running or self._testing() or self.measuring, "timers": self.bt.timers}
 
     # ------------------------------------------------------------ cooling test
     def _can_cool(self):
@@ -972,6 +999,13 @@ class Plugin:
 
     async def _end_measuring(self, why):
         before = self.now
+        if self.todo:
+            self.todo.clear()
+            if not self.measuring:      # in the break between two tests
+                self._ended("break", why)
+                await decky.emit("lab", why)
+        if self.lab.running:
+            await self._lab_news(self.lab.end(why), before)
         if self.ct.running:
             await self._cooling_news(self.ct.end(why), before)
         if self.tune.running:
@@ -1021,6 +1055,316 @@ class Plugin:
         seen = [w for at, *_, w in self.history if w is not None and time.monotonic() - at <= fantune.BEFORE_S]
         return round(fantune.mean(seen), 1) if seen else None
 
+    def _record(self, now, s):
+        if not (update.is_test(own_version()) or self.agreed and (self._testing() or self.recorder.on)):
+            return              # only what somebody agreed to. Looking at every program costs watts too
+        try:
+            part = self.tune.view(now)["part"] if self.tune.running else None
+            what = {"page": self._page if now - self._page_at < 3 else 0, "work": round(self.lab.load.share, 3)}
+            if self.lab.running:
+                what.update(test=self.lab.test, part=self.lab.part, target_w=self.lab.target, fan=self.lab.fan)
+            elif part:
+                what.update(test=lab.PROFILE, part=part, target_w=self.tune.target and round(self.tune.target, 1), fan=self.tune.fan)
+            over = self.recorder.look(now, s, what, self.rpm, self._testing())
+            goes_on = self.recorder.on and (now - self._saved_at >= results.SAVE_S or len(self.done) != self._saved)
+            if over or goes_on and not self._keeping:
+                self._keeping, self._saved_at, self._saved = True, now, len(self.done)
+                self.tasks.append(asyncio.get_running_loop().create_task(self._keep_run(over)))
+        except Exception:       # only for finding out more: it must never reach the fan
+            decky.logger.exception("recording failed")
+
+    def _testing(self):
+        return self.lab.running or self.tune.running or bool(self.todo)
+
+    async def _keep_run(self, over):
+        try:
+            before = self._facts or {}
+            facts = {**await self._report_data(), "power before the tests": before.get("power"), "more about it": before.get("more about it")} if over else before
+            self.recorder.keep({
+                "version": own_version(), "ended": "running" if not over else self.done[-1]["ended"] if self.done else self.tune.last,
+                "tests": list(self.done), "left": self._tests_left(), "bursts": self.burst.found, "graphics": self.drawn, "report": facts,
+                "events": self._events()[-200:], "answers": self.answers, "agreed": self.agreed,
+                "complete": over and not any(d["ended"] in lab.STOPS for d in self.done)}, over)
+            if over:
+                if self.agreed:
+                    self._send_at = 0
+                await decky.emit("diagnostic", "finished" if self.recorder.last["complete"] else self.recorder.last["ended"])
+            if over and self.cleaned.add(self.recorder.last):
+                self._compare_last()
+        except Exception:
+            decky.logger.exception("the recording could not be kept")
+        finally:
+            self._keeping = False
+
+    def _compare_last(self):
+        """The report of a run after cleaning says which one it belongs to, and what came out."""
+        run, found = self.recorder.last, self.cleaned.result()
+        run["compared"] = found if found and found["after"] == run["at"] else None
+        self.recorder.save()
+
+    @setting
+    async def mark_cleaned(self, yes: bool):
+        """For somebody who chose wrong before the last test."""
+        run = self.recorder.last
+        if self._testing() or self.recorder.on or self._keeping or not self.cleaned.mark(yes):
+            return False
+        if run and run["at"] == self.cleaned.earlier:
+            run["answers"] = {**run["answers"], "cleaned": bool(yes)}
+            run["sent"] = False      # what was sent is wrong now
+            self._compare_last()
+        return True
+
+    def _tests_left(self):
+        done = {test for test, why in {d["test"]: d["ended"] for d in self.done}.items() if why not in lab.STOPS + lab.AGAIN}
+        return [t for t in lab.ORDER if t in self.plan and t not in done]
+
+    def _lab_tests(self):
+        """({test: its stages}, their order) for this handheld."""
+        fan = self._can_tune()
+        tests = lab.tests_for(fan, self.supported and self.power.works())
+        return tests, lab.order(tests, fan)
+
+    # ------------------------------------------------------------ the tests of a test version
+    async def _watch_lab(self, now, s):
+        """One test after the other, with a break to cool down. A fault in one of them is no reason to
+        stop the others, and must never reach the fan."""
+        try:
+            await self._lab_look(now, s)
+        except Exception as e:
+            decky.logger.exception("a test failed")
+            self._event("lab", error=f"{type(e).__name__}: {e}")
+            before = self.now
+            if self.lab.running:
+                await self._lab_news(self.lab.end("error"), before)
+
+    async def _lab_look(self, now, s):
+        before = self.now
+        if self.lab.running:
+            news = self.lab.look(now, s, bool(self.game["appid"]), self.fan.gave_up is not None)
+            if news:
+                await self._lab_news(news, before)
+            return
+        if self._doing and not self.tune.running:
+            self._doing = False
+            # When it really slept, nothing is left to do. Otherwise only one look came late.
+            why = "stalled" if self.tune.last == "slept" and self.todo else self.tune.last
+            self._ended(lab.PROFILE, why, points=self.tune.points, steps=self.tune.result and self.tune.result["steps"])
+        if self.tune.running or not self.todo:
+            self._break_since = None
+            return
+        if self.game["appid"]:
+            return await self._end_measuring("game")
+        self._break_since = self._break_since or now
+        warm = s["control_temp"] is None or s["control_temp"] >= lab.BREAK_C
+        if warm and now - self._break_since < lab.BREAK_S:
+            return
+        self._break_since = None
+        await self._begin_test(self.todo.popleft(), now, before)
+
+    async def _begin_test(self, test, now, before):
+        self._tries[test] = self._tries.get(test, 0) + 1
+        if test == lab.PROFILE:
+            started = await self._start_tune(anyway=True)
+            self._doing = started == "started"
+            if not self._doing:
+                self._ended(test, started)
+                await decky.emit("lab", started)
+            return
+        self._needed_custom = self.settings["fan_needs_custom"]
+        self._lab_test = test
+        self.lab.begin(test, now, self.sensors["ac_online"])
+        self._event("lab", test=test)
+        await self._hand_over(before)
+        await self._new_stage()
+
+    async def _new_stage(self):
+        """What the page has to do for it. It may not be there, then the recording says so."""
+        if self.lab.shows("burst"):
+            self.burst.begin(self.lab.test, self.lab.part)
+        self._graphics_look(self.lab.test, self.lab.part)
+        if self.lab.shows("closed"):
+            await decky.emit("lab_page", False)
+        elif (self.lab.shows("draw") or self.lab.shows("moving")) and time.monotonic() - self._page_at > 3:
+            await decky.emit("lab_page", True)
+
+    def _graphics_look(self, test, part):
+        """Which program lets the graphics work when nobody plays."""
+        if test in ("rest", "closed"):
+            self.tasks.append(asyncio.get_running_loop().create_task(self._look_at_graphics(test, part)))
+
+    async def _look_at_graphics(self, test, part):
+        try:
+            began = time.monotonic()
+            found = await asyncio.to_thread(lab.graphics_time, self.sys)
+            self.drawn.append({"test": test, "part": part, "at": round(began, 1), "took": round(time.monotonic() - began, 2), "ns": found})
+        except Exception:
+            decky.logger.exception("the graphics could not be looked at")
+
+    def _ended(self, test, why, **more):
+        self.done.append({"test": test, "ended": why, **more})
+        self._event("lab", test=test, ended=why)
+        if why in lab.STOPS:
+            self.todo.clear()
+        elif why in lab.AGAIN and self._tries.get(test, 0) < lab.TRIES:
+            # Later, when it had time to cool down. The charger only gets in the way once.
+            self.todo.insert(0 if why == "charger" else len(self.todo), test)
+
+    async def _lab_news(self, news, before):
+        if self.lab.running:
+            if self.fan.gave_up:
+                self.fan.reset(time.monotonic())
+            after = self.now
+            if before.parts() != after.parts() or before["power"] != after["power"]:
+                await self._hand_over(before)
+            await self._new_stage()
+            return
+        test = self._lab_test
+        self._ended(test, news)
+        self._graphics_look(test, "over")
+        self._measured(before)
+        await decky.emit("lab", news)
+        if test == "closed":
+            await decky.emit("lab_page", True)
+
+    @setting
+    async def run_tests(self, which, given, agreed=False):
+        """"started", or why not. `which`: one of lab.BUTTONS, or "left" for those that did not get their turn.
+        `given`: the answers about the room, the fan and so on. `agreed`: they were told that the results are sent
+        at the end, and by whom they can be read."""
+        before = (self.recorder.last or {}).get("left") or []
+        stages, can = self._lab_tests()
+        tests = [t for t in (before if which == "left" else lab.BUTTONS.get(which, ())) if t in can]
+        answers = lab.answers(given)
+        if not tests or answers is None or self.sensors.get("control_temp") is None:
+            return "unavailable"
+        if self._diagnosing() or self.bt.state or self.measuring or self._testing() or self.recorder.on or self._keeping:
+            return "busy"
+        ready = fantune.ready(self.sensors, self.game["appid"], 0)
+        no = next((k for k in ("battery", "game") if not ready[k]), None)
+        if no:
+            return no
+        if which in ("all", "diagnostic") and not self.sensors["ac_online"] and (self.sensors["battery_pct"] or 0) < lab.ALL_BATTERY:
+            return "battery_all"
+        try:
+            more = await asyncio.to_thread(lab.details, self.sys, decky.DECKY_USER_HOME)
+        except Exception:
+            decky.logger.exception("the details could not be read")
+            more = None
+        self._facts = {**await self._report_data(), "more about it": more}
+        self._off_at, self._break_since, self._doing = None, None, False
+        self.answers, self.lab.tests, self.agreed = answers, stages, agreed is True
+        self.plan = set(tests) if which in ("all", "diagnostic") else {*tests, *before}
+        self.done, self.todo, self._tries, self.burst.found, self.drawn = [], deque(tests), {}, [], []
+        self._saved_at, self._saved = time.monotonic(), 0
+        await decky.emit("lab", "started")
+        return "started"
+
+    async def stop_tests(self):
+        """Also with Kid Mode, like the other tests."""
+        if self._testing():
+            await self._end_measuring("cancelled")
+        return True
+
+    async def lab_state(self, drawing=False):
+        """`drawing`: the page has the heavy picture on the screen."""
+        now = self._page_at = time.monotonic()
+        self._page = 2 if drawing else 1
+        view = self.tune.view(now)
+        left = self.lab.left(now) if self.lab.running else (1 - view["done"]) * lab.PROFILE_S if self.tune.running else 0
+        last = self.recorder.last or {}
+        stages, can = self._lab_tests()
+        minutes = {b: math.ceil(lab.lasts(names, stages) / 60) + (3 if b in ("all", "diagnostic") else 0) for b, t in lab.BUTTONS.items() if (names := [n for n in t if n in can])}
+        return {"testing": self._testing(), "finishing": self.recorder.on or self._keeping,
+                "test": self.lab.test if self.lab.running else lab.PROFILE if self.tune.running else None,
+                "part": self.lab.part if self.lab.running else view["part"], "moving": bool(self.lab.shows("moving")), "draw": self.lab.shows("draw") or 0,
+                "left_s": round(left + lab.lasts(self.todo, self.lab.tests)), "minutes": minutes,
+                "done": self.done or last.get("tests") or [], "answers": self.answers or last.get("answers"), "left": len(last.get("left") or []), "numbers": len(last.get("summary") or []),
+                "cleaned": self.cleaned.view(),
+                "charger": bool(self.sensors.get("ac_online")), "watts": self._watts_lately(), "temp": self.sensors.get("control_temp"), "rpm": self.rpm}
+
+    async def lab_numbers(self):
+        last = self.recorder.last or {}
+        return {"at": last.get("at"), "rows": last.get("summary") or [], "version": last.get("version"),
+                "profile": next((d.get("points") for d in reversed(last.get("tests") or []) if d["test"] == lab.PROFILE), None) or []}
+
+    async def lab_report(self):
+        """What Send report sends, to read. Long lists are cut."""
+        run = (self.recorder.unsent() or self.recorder.runs or [None])[-1]
+        return results.readable(run) if run else ""
+
+    @setting
+    async def hand_out(self, on):
+        """The reports for a phone in the same Wi-Fi."""
+        if not on:
+            await self.handout.stop()
+            return True
+        if not update.is_test(own_version()) or not self.recorder.runs:
+            return False
+        try:
+            return await self.handout.start()
+        except OSError:
+            return False
+
+    async def results_state(self):
+        run = self.recorder.last
+        return {"run": run and {"at": run["at"], "sent": run["sent"], "agreed": bool(run.get("agreed")), "complete": bool(run.get("complete")), "ended": run["ended"]},
+                "unsent": len(self._mine()), "recording": self.recorder.on, "busy": bool(self.sending and not self.sending.done()), "error": self.send_error,
+                "phone": self.handout.url, "fetched": self.handout.fetched}
+
+    def _mine(self):
+        """What Send report sends. In the normal version nothing that a test version left behind."""
+        return [r for r in self.recorder.unsent() if r.get("agreed") or update.is_test(own_version())]
+
+    @setting
+    async def send_results(self, note=""):
+        """Somebody pressed Send report."""
+        mine = self._mine()
+        if not mine or self.sending and not self.sending.done():
+            return False
+        if isinstance(note, str) and note.strip():
+            mine[-1]["note"] = note.strip()[:results.NOTE]
+            self.recorder.save()
+        self._send(mine)
+        return True
+
+    def _send(self, runs):
+        self.send_error = None
+        self.sending = asyncio.get_running_loop().create_task(self._send_results(runs))
+
+    def _watch_sending(self, now):
+        """A finished diagnostic goes out by itself, and again later when there was no internet."""
+        if now < self._send_at or self._testing() or self.recorder.on or self._keeping or self.sending and not self.sending.done():
+            return
+        ready = self.recorder.ready()
+        if ready:
+            self._send_at = now + results.AGAIN_S
+            self._send(ready)
+
+    async def _send_results(self, runs):
+        try:
+            address = await asyncio.to_thread(results.mailbox, update.get_test if update.is_test(own_version()) else update.get)
+            for run in runs:
+                for wait in (5, 15, 40, None):      # the Wi-Fi may only just be back
+                    try:
+                        await asyncio.to_thread(results.post, address, run, self.info["model"])
+                        break
+                    except results.SendError as e:
+                        if str(e) not in ("offline", "slow_down") or wait is None:
+                            raise
+                    await asyncio.sleep(wait)
+                run["sent"] = True
+                self.recorder.save()
+            self._event("results", now="sent")
+        except results.SendError as e:
+            self.send_error = str(e)
+            if str(e) not in ("offline", "slow_down"):
+                self._send_at = time.monotonic() + results.LATER_S
+            self._event("results", now="failed", why=str(e))
+        except (OSError, KeyError, TypeError, ValueError) as e:
+            self.send_error = "failed"
+            decky.logger.exception("sending results failed")
+            self._event("results", now="failed", why=type(e).__name__)
+
     async def _watch_tune(self, now, s):
         if not self.tune.running:
             return
@@ -1044,12 +1388,18 @@ class Plugin:
 
     @setting
     async def start_fan_tune(self):
-        """"started", or why not."""
+        said = await self._start_tune()
+        if said == "started":
+            self.agreed = False         # that was for the diagnostic
+        return said
+
+    async def _start_tune(self, anyway=False):
+        """"started", or why not. `anyway`: also when something else uses power, to find out what."""
         if not self._can_tune():
             return "unavailable"
         if self._diagnosing() or self.bt.state or self.measuring:
             return "busy"
-        if not all(fantune.ready(self.sensors, self.game["appid"], self._watts_lately()).values()):
+        if not all(fantune.ready(self.sensors, self.game["appid"], 0 if anyway else self._watts_lately()).values()):
             return "not_ready"
         before, self._needed_custom = self.now, self.settings["fan_needs_custom"]
         self._off_at = None
@@ -1635,7 +1985,7 @@ class Plugin:
                        "split": source in SOURCES and all(sets[k] for k in SOURCES)},
             "kid": self.kid.view(),
             # The sister app: None when it is not installed, else whether it is on.
-            "developer": self.settings["developer"], "is_test": update.is_test(own_version()),
+            "diagnostic": self._diagnostic(), "developer": self.settings["developer"], "is_test": update.is_test(own_version()),
             "others": there, "out": self.out, "sister": there["glowy"],      # older pages only know the second one
             "saving": {"on": self.saving, "stopped": self.saving_stopped,
                        "waiting": self.saver.waiting(self._extras())},
@@ -1850,6 +2200,22 @@ class Plugin:
     async def welcomed(self):
         """The welcome window was read, and comes back only on another handheld."""
         self.settings["welcomed"] = self._own_name()
+        if self.device["id"] == MEASURED:       # nothing to ask, and for somebody new it is no news either
+            self.settings["invited"] = self._own_name()
+        self._save()
+        return True
+
+    def _diagnostic(self):
+        """`invite`: the window about it was not shown yet. Only on handhelds this app knows by name."""
+        now, last = time.monotonic(), self.recorder.last or {}
+        left = self.lab.left(now) if self.lab.running else (1 - self.tune.view(now)["done"]) * lab.PROFILE_S if self.tune.running else 0
+        return {"invite": self.supported and self.settings["invited"] != self._own_name(), "measured": self.device["id"] == MEASURED,
+                "running": self._testing(), "left_s": round(left + lab.lasts(self.todo, self.lab.tests)) if self._testing() else 0,
+                "sent": bool(last.get("sent") and last.get("agreed"))}
+
+    async def invited(self):
+        """The window was seen. It never comes twice on the same handheld."""
+        self.settings["invited"] = self._own_name()
         self._save()
         return True
 
@@ -2105,7 +2471,7 @@ class Plugin:
         await self._stop_diagnosis()
         before = self.now
         # Whether the fan needs Custom mode was found out on the other device, if it was another one.
-        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted", "counted_version", "tuned", "tuned_on", "developer")}
+        own = {k: self.settings[k] for k in ("handheld", "invited", "welcomed", "fan_proof", "counted", "counted_version", "tuned", "tuned_on", "developer")}
         self.settings = {**cfg.clean(found), "fan_needs_custom": bool(own["fan_proof"] and own["fan_proof"]["custom"]),
                          "charge_once": False, **own}
         self.saving_stopped = False
@@ -2165,7 +2531,7 @@ class Plugin:
 
     async def check_test_version(self):
         """The newest test version, for the developer page."""
-        if self.kid.locked() or not self.settings["developer"]:
+        if self.kid.locked() or not (self.settings["developer"] or update.is_test(own_version())):
             return {"error": "locked"}
         try:
             version, about = await asyncio.to_thread(update.latest_test)
@@ -2175,18 +2541,22 @@ class Plugin:
 
     async def download_version(self, which):
         """"test": the newest test version. "stable": the normal one, also when its number is lower."""
-        if self.kid.locked() or which == "test" and not self.settings["developer"]:
+        if self.kid.locked() or which == "test" and not (self.settings["developer"] or update.is_test(own_version())):
             return {"error": "locked"}
         return await (self._download(update.download_test, own_version()) if which == "test" else self._download(update.download, None))
 
     async def _download(self, download, current):
-        if self.bt.running or self.measuring or self._off_at is not None:
+        if self.bt.running or self.measuring or self.todo or self._off_at is not None:
             return {"error": "testing"}      # the update would end the test
         try:
             r = await asyncio.to_thread(download, RUNTIME, current, decky_name())
         except update.UpdateError as e:
             self._event("update_failed", why=str(e))
             return {"error": str(e)}
+        except Exception as e:      # a full disk, for example: say it, and leave a trace
+            decky.logger.exception("the update could not be fetched")
+            self._event("update_failed", why=type(e).__name__)
+            return {"error": "failed"}
         self._event("update_downloaded", version=r["version"])
         self.updating_at = time.monotonic()
         return r
@@ -2203,13 +2573,11 @@ class Plugin:
         self._event("sister_downloaded", which=which, version=r["version"])
         return r
 
-    async def save_report(self):
-        """Works on every model, also an unknown one. Nothing is written to the device."""
-        now = time.monotonic()
+    async def _report_data(self):
         ec = self.ec if self.ec_ok else None
         choices = {f"choices, {k}": {n: v for n, v in s.items() if n != "profiles"} if s else "follows the other"
                    for k, s in self.settings["sets"].items()}
-        data = {
+        return {
             "device": {**self.info, "app version": own_version(),
                        "recognized as": self.device["name"] if self.supported else "not recognized",
                        "picked by hand": self.device["by_hand"] and f"yes, by itself: {self.device['found'] or 'not recognized'}",
@@ -2241,14 +2609,22 @@ class Plugin:
             "mode SteamOS prefers": self.steamos_mode or "not found in its files",
             "other tools": ", ".join(c["name"] for c in self.conflicts) or "none found",
         }
+
+    def _events(self):
+        # Which games somebody plays is nobody's business.
+        return [(t, code, {"running": bool(kw.get("appid"))} if code == "game" else kw) for t, code, kw in self.log.read()]
+
+    async def save_report(self):
+        """Works on every model, also an unknown one. Nothing is written to the device."""
+        now = time.monotonic()
+        ec = self.ec if self.ec_ok else None
+        data = await self._report_data()
         rows = [(round(now - t), *rest) for t, *rest in self.history]
         extra = self._diagnosis_report() + self._chip_report() if ec or self.diag else []
         if self.fan_test:
             extra.append(("fan test", self.fan_test.report()))
         extra.append(("system log", [anyreport.masked(line) for line in await asyncio.to_thread(system.journal)]))
-        # Which games somebody plays is nobody's business.
-        events = [(t, code, {"running": bool(kw.get("appid"))} if code == "game" else kw)
-                  for t, code, kw in self.log.read()]
+        events = self._events()
         path = await asyncio.to_thread(system.save_report, decky.DECKY_USER_HOME, data, events, rows, extra)
         self.report_path = path
         return path

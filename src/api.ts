@@ -222,6 +222,8 @@ export type State = {
   report_path: string | null;
   developer: boolean;      // the page with test versions is open to the owner
   is_test: boolean;      // this copy is one
+  /** The one long run whose results are sent. `measured`: this model needs none any more. */
+  diagnostic: { invite: boolean; measured: boolean; running: boolean; left_s: number; sent: boolean };
   diag: { running: boolean; stage: string | null; done: number; result: Diagnosis | null };
   steamos_mode: string | null;
   mode_change: { was: string | null; by_plugin: boolean; ago: number } | null;
@@ -295,6 +297,64 @@ export type FanTune = {
   used: boolean;
 };
 
+/** Only in test versions, see results.py. */
+export type Results = {
+  /** `agreed`: they were told that it is sent by itself. `ended`: "finished", or why it stopped. */
+  run: { at: number; sent: boolean; agreed: boolean; complete: boolean; ended: string } | null;
+  unsent: number;
+  recording: boolean;
+  busy: boolean;
+  error: string | null;
+  phone: string | null;      // the address for a phone in the same Wi-Fi
+  fetched: boolean;
+};
+
+/** What is asked before a test, see QUESTIONS in lab.py. The room in °F. */
+export type LabAnswers = { room_f: number; place: string; fan: string; cover: string; cleaned?: boolean };
+
+/** The tests of a test version, see lab.py. */
+export type Lab = {
+  testing: boolean;
+  finishing: boolean;           // the last seconds are still being written down
+  test: string | null;          // null while testing: the break before the next one
+  part: string | null;
+  moving: boolean;              // the page has to show something that moves
+  draw: number;                 // or something heavy for the graphics: 0 no, 1 light, 2 heavy
+  left_s: number;
+  minutes: Record<string, number>;
+  done: { test: string; ended: string; points?: TunedFan["points"] }[];
+  left: number;                 // tests that did not get their turn in the last run
+  numbers: number;
+  charger: boolean;
+  answers: LabAnswers | null;   // of the last run
+  cleaned: { earlier: number | null; marked: boolean | null; result: Cleaned | null };
+  watts: Num;
+  temp: Num;
+  rpm: Num;
+};
+
+/** What cleaning the fan changed, see cleaned.py. Pairs are [before, after]. */
+export type Cleaned = {
+  before: number;
+  after: number;
+  room_f: [number, number];
+  why: string[];                // what makes the two impossible to compare. Then there is no verdict
+  verdict: "better" | "worse" | "same" | "unclear" | null;
+  bios: boolean;                // it changed in between
+  rows: { watts: number; fan: number | null; temp: [number, number]; rpm: [Num, Num]; cut: [boolean, boolean] }[];
+  warmer?: number;              // °C, without what the room did
+  faster?: number | null;       // percent, the fan
+  same_heat?: { watts: number; before: number; now: number; less: boolean } | null;
+};
+
+/** The last run on one screen, for a photo. */
+export type LabNumbers = {
+  at?: number;
+  version?: string;
+  rows: [test: string, part: string, watts: Num, temp: Num, rpm: Num, battery: Num][];
+  profile: TunedFan["points"];
+};
+
 /** Our other apps. */
 export type Other = "glowy" | "remappy";
 
@@ -307,6 +367,7 @@ export const api = {
   setFanPreset: callable<[name: string, source: Source], boolean>("set_fan_preset"),
   setSteps: callable<[steps: number[], source: Source], boolean>("set_steps"),
   getMakers: callable<[], Maker[]>("get_makers"),
+  invited: callable<[], boolean>("invited"),
   welcomed: callable<[], boolean>("welcomed"),
   pickHandheld: callable<[id: string | null], boolean>("pick_handheld"),
   tellWorks: callable<[works: boolean | null], boolean>("tell_works"),
@@ -321,6 +382,15 @@ export const api = {
   setEngine: callable<[part: "gpu" | "cpu", value: string, source: Source], boolean>("set_engine"),
   checkUpdate: callable<[now: boolean], Found>("check_update"),
   downloadUpdate: callable<[], UpdateFile>("download_update"),
+  labState: callable<[drawing: boolean], Lab>("lab_state"),
+  labReport: callable<[], string>("lab_report"),
+  markCleaned: callable<[yes: boolean], boolean>("mark_cleaned"),
+  labNumbers: callable<[], LabNumbers>("lab_numbers"),
+  handOut: callable<[on: boolean], boolean>("hand_out"),
+  runTests: callable<[which: string, answers: LabAnswers, agreed: boolean], string | false>("run_tests"),
+  stopTests: callable<[], boolean>("stop_tests"),
+  resultsState: callable<[], Results>("results_state"),
+  sendResults: callable<[note: string], boolean>("send_results"),
   checkTestVersion: callable<[], { version: string; about: string[]; error?: undefined } | { error: string }>("check_test_version"),
   downloadVersion: callable<[which: "test" | "stable"], UpdateFile>("download_version"),
   downloadOther: callable<[which: Other], UpdateFile>("download_sister"),

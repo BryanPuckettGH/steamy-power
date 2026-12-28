@@ -1,5 +1,18 @@
 [
   {
+    "version": "3.9.999",
+    "date": "2026-12-28",
+    "changes": [
+      "The biggest update so far. It is so close to 4.0 that the number ran out of nines.",
+      "Full diagnostic: one run that measures how warm your handheld gets, what its fan does and how much power it uses. Steamy asks you once, and you find it under Help. I only own a Legion Go, so this is the best way to help me tune Steamy for yours.",
+      "Its results are only sent if you start it, to a private mailbox that only I can read. No name, no account, no games and no serial number.",
+      "Legion Go: fewer watts now really means fewer watts. After full power or your own watts, the chip could stay far above what you picked and drain the battery.",
+      "The screen no longer goes dim in the middle of a test. Steam's own times come back afterwards.",
+      "Easier to find your way: the choice for your game is higher up, and Help is sorted into tests, problems, and good to know.",
+      "When an update can't start, the developer page now says the real reason."
+    ]
+  },
+  {
     "version": "3.8.0",
     "date": "2026-12-28",
     "changes": [

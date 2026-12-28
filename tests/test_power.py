@@ -199,3 +199,20 @@ def test_a_charging_battery_counts_as_plugged_in(go):
     for status, want in (("Discharging", False), ("Charging", True)):
         put(s.root, "/sys/class/power_supply/BATT/status", status)
         assert hw.read_sensors(s)["ac_online"] is want
+
+
+def test_the_chip_gets_time_before_the_mode_changes(go, monkeypatch):
+    """Otherwise it takes the old watts of Custom after the ones of the new mode, and keeps them."""
+    s, p = go
+    p.delay = 0.3
+    did, rail, mode = [], p._rail_write, p._mode_write
+    monkeypatch.setattr("steamy.power.time.sleep", lambda seconds: did.append(seconds))
+    monkeypatch.setattr(p, "_rail_write", lambda *a: did.append("watts") or rail(*a))
+    monkeypatch.setattr(p, "_mode_write", lambda m: did.append(m) or mode(m))
+    assert p.set_tdp(12) and p.mode() == "custom"
+    did.clear()
+    assert p.set_power("low-power", None) and p.mode() == "low-power"
+    at = did.index("low-power")
+    assert did[at - 1] == pytest.approx(1.5) and did[at - 2] == "watts" and "watts" not in did[at:]
+    did.clear()
+    assert p.set_power("balanced", None) and did == ["balanced", 0.3]       # nothing to wait for between two modes

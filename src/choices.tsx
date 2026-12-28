@@ -24,17 +24,40 @@ import { ACCENT } from "./styles";
 import { openSwitch } from "./switch";
 import { Note, Row, runsDown, Slide, VerdictBox, type Act } from "./ui";
 
+/** When the settings change by themselves. Picked once, so it comes after what one picks every day. */
+export function SwitchChoice({ state, act }: { state: State; act: Act }) {
+  const S = T.source;
+  const { by } = state.source;
+  const change = () => {
+    const done = () => void act(Promise.resolve());
+    if (state.kid.locked) openKid("unlock", state, done);
+    else openSwitch(state, done);
+  };
+  return (
+    <Row>
+      <div className="sl-metric-label" style={{ padding: "12px 0 6px" }}>{S.when}</div>
+      <Focusable className="sl-sec-head" onActivate={change} onClick={change}>
+        <span className="sl-sec-title">
+          <span style={{ color: ACCENT, display: "inline-flex" }}>{by === "same" ? <FaEquals /> : by === "charger" ? <FaPlug /> : <FaBatteryHalf />}</span>
+          {S.by[by]}
+        </span>
+        <span className="sl-sec-hint">
+          {state.settings.save_game && <FaLifeRing />}
+          {S.change}
+          <FaChevronRight size={11} />
+        </span>
+      </Focusable>
+      <div className="sl-line" />
+    </Row>
+  );
+}
+
 /** Before anything else: when the settings change, and then which of them are shown below. */
 export function SourceChoice({ state, show, act }: { state: State; show: (source: Source) => void; act: Act }) {
   const S = T.source;
   const { in_use, shown, by } = state.source;
   const { saving } = state;
   const icons = by === "level" ? [<FaBatteryQuarter />, <FaBatteryFull />] : [<FaBatteryThreeQuarters />, <FaPlug />];
-  const change = () => {
-    const done = () => void act(Promise.resolve());
-    if (state.kid.locked) openKid("unlock", state, done);
-    else openSwitch(state, done);
-  };
   return (
     <>
       {saving.on && (
@@ -69,18 +92,6 @@ export function SourceChoice({ state, show, act }: { state: State; show: (source
       )}
       {saving.stopped && <Note>{S.stopped}</Note>}
       <Row>
-        <div className="sl-metric-label" style={{ padding: "12px 0 6px" }}>{S.when}</div>
-        <Focusable className="sl-sec-head" onActivate={change} onClick={change}>
-          <span className="sl-sec-title">
-            <span style={{ color: ACCENT, display: "inline-flex" }}>{by === "same" ? <FaEquals /> : by === "charger" ? <FaPlug /> : <FaBatteryHalf />}</span>
-            {S.by[by]}
-          </span>
-          <span className="sl-sec-hint">
-            {state.settings.save_game && <FaLifeRing />}
-            {S.change}
-            <FaChevronRight size={11} />
-          </span>
-        </Focusable>
         {by !== "same" && (
           <>
             <div className="sl-metric-label" style={{ paddingTop: 14 }}>{S.title}</div>
