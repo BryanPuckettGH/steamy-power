@@ -14,6 +14,7 @@ import { CoffeeCard } from "./coffee";
 import { DeveloperRow } from "./developer";
 import { Hero } from "./hero";
 import { KidBanner, openKid } from "./kid";
+import { TestPage } from "./lab";
 import { SteamyLogo } from "./logo";
 import { Newcomer } from "./newcomer";
 import { closeCharger, openCharger } from "./weakcharger";
@@ -105,6 +106,7 @@ function Content() {
       </div>
     );
   }
+  if (state.is_test) return <TestPage state={state} act={act} />;
   const percent = state.sensors.battery_pct;
   const locked = state.kid.locked ? "sl-locked" : undefined;
   const about = () => openAbout(state);
@@ -255,6 +257,7 @@ export default definePlugin(() => {
   const onTune = addEventListener<[news: string]>("fan_tune", (news) => {
     tuneNews(news, (body) => toaster.toast({ title: T.fanTune.title, body, icon, duration: 15000 }));
   });
+  const onLab = addEventListener<[news: string]>("lab", () => void syncAwake());
   const awakeTimer = setTimeout(syncAwake, 5000);      // a test may have ended while Steam was closed
   const onSaving = addEventListener<[percent: number]>("saving_started", (percent) => {
     toaster.toast({ title: T.toast.savingTitle(percent), body: T.toast.saving, icon, duration: 10000 });
@@ -324,6 +327,7 @@ export default definePlugin(() => {
       removeEventListener("cooling_test", onCooling);
       closeCooling();
       removeEventListener("fan_tune", onTune);
+      removeEventListener("lab", onLab);
       closeTune();
       letGo();
       removeEventListener("fan_stopped_hot", onStopped);

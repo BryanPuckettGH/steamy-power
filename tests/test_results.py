@@ -36,7 +36,7 @@ class GitHub:
 
 @pytest.fixture(autouse=True)
 def client(monkeypatch):
-    monkeypatch.setattr(results, "CLIENT_ID", "Iv1.test")
+    monkeypatch.setattr(results.update, "get_test", lambda path: b"Iv1.testtest\n")
 
 
 RUN = {"at": 1798467121, "version": "3.9.0-alpha.1", "sent": False, "rows": [[0, 1]]}
@@ -101,11 +101,11 @@ def test_a_whole_run_is_recorded_and_sent(tmp_path, monkeypatch):
         await h.run(700, True)
         await h.w.run(15)
         state = await p.results_state()
-        assert state["run"]["ended"] == "finished" and not state["run"]["sent"] and not state["recording"]
+        assert state["unsent"] == 1 and not state["run"]["sent"] and not state["recording"]
         run = p.recorder.last
-        parts = [r[1] for r in run["rows"]]
+        parts = [r[2] for r in run["rows"]]
         assert parts[0] is None and parts[-1] is None and {"rest", "light", "medium", "heavy"} <= set(parts)
-        assert run["rows"][0][0] < 0 and all(len(r) == len(results.COLUMNS) for r in run["rows"]) and run["points"] and run["result"]
+        assert run["rows"][0][0] < 0 and all(len(r) == len(results.COLUMNS) for r in run["rows"]) and run["ended"] == "finished"
         assert len(json.dumps(run)) < 200_000
         assert await p.send_results()
         for _ in range(60):
@@ -117,7 +117,7 @@ def test_a_whole_run_is_recorded_and_sent(tmp_path, monkeypatch):
                     f.set_result(None)
             await asyncio.sleep(0.01)
         state = await p.results_state()
-        assert state["run"]["sent"] and state["signed_in"] and state["error"] is None
+        assert state["run"]["sent"] and not state["unsent"] and state["signed_in"] and state["error"] is None
         assert json.loads(base64.b64decode(github.seen[-1][2]["content"]))["ended"] == "finished"
         assert await p.forget_sender() and not (await p.results_state())["signed_in"]
         monkeypatch.setattr(p.kid, "locked", lambda: True)
@@ -137,3 +137,31 @@ def test_the_busiest_programs(tmp_path):
     assert r._programs(0) == []
     program(100 + results.TICKS)
     assert r._programs(5) == [("a (odd) name", 20.0)]
+
+
+def test_every_test_is_kept_until_it_is_sent(tmp_path):
+    path = str(tmp_path / "x.json")
+    with open(path, "w") as f:
+        json.dump(RUN, f)       # as the first test version left it
+    r = results.Recorder(main.hw.Sys(str(tmp_path), log=print), path)
+    for _ in range(2):
+        r._begin = 0
+        r.keep({"version": "3.9.0-alpha.2"})
+    r = results.Recorder(r.s, path)
+    assert [x["version"] for x in r.unsent()] == ["3.9.0-alpha.1", "3.9.0-alpha.2", "3.9.0-alpha.2"]
+    for x in r.runs:
+        x["sent"] = True
+    r._begin = 0
+    r.keep({"version": "new"})
+    assert len(r.runs) == 1
+
+
+@pytest.mark.parametrize("answer, code", [(results.update.UpdateError("not_found"), "not_set_up"), (results.update.UpdateError("offline"), "offline"), (b"<html>", "not_set_up")])
+def test_no_name_for_the_sign_in_yet(tmp_path, monkeypatch, answer, code):
+    def get(path):
+        if isinstance(answer, bytes):
+            return answer
+        raise answer
+    monkeypatch.setattr(results.update, "get_test", get)
+    with pytest.raises(results.SendError, match=code):
+        sender(tmp_path, GitHub())[0].begin()

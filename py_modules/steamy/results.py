@@ -8,6 +8,7 @@ and what comes back can do nothing but write to that one repository. It stays on
 import base64
 import json
 import os
+import re
 import ssl
 import time
 import urllib.error
@@ -18,15 +19,17 @@ from collections import deque
 from . import update
 
 REPO = "BryanPuckettGH/steamy-results"
-CLIENT_ID = ""               # of the GitHub App. It is public, no secret
+CLIENT = "client-id.txt"     # on the branch with the test versions: the name of the GitHub App. It is public, no secret
 BEFORE_S, AFTER_S = 90, 10   # seconds kept from before a test, and recorded after it
 MOST = 3600                  # rows
+RUNS = 8                     # tests kept until they are sent
 PROGRAMS_S = 5               # how often it looks which programs are at work
 BUSIEST = 8
 SOON_S = 300                 # a key that ends this soon is changed for a new one first
 TICKS = os.sysconf("SC_CLK_TCK")
-SEEN = ("apu_w", "battery_w", "cpu_c", "gpu_c", "gpu_busy", "gpu_mhz", "cpu_mhz")
-COLUMNS = ("second", "part", "target_w", "work", "fan", "rpm", "cpu_busy", *SEEN)
+SEEN = ("apu_w", "battery_w", "cpu_c", "gpu_c", "board_c", "nvme_c", "gpu_busy", "gpu_mhz", "cpu_mhz")
+WHAT = ("test", "part", "target_w", "work", "fan", "page")      # `page`: whether our page was on the screen
+COLUMNS = ("second", *WHAT, "rpm", "cpu_busy", *SEEN)
 
 
 class Recorder:
@@ -38,9 +41,17 @@ class Recorder:
         self._looked = -1e9
         try:
             with open(path) as f:
-                self.last = json.load(f)
+                kept = json.load(f)
         except (OSError, ValueError):
-            self.last = None
+            kept = []
+        self.runs = [kept] if isinstance(kept, dict) else kept or []      # the first test version kept one only
+
+    @property
+    def last(self):
+        return self.runs[-1] if self.runs else None
+
+    def unsent(self):
+        return [r for r in self.runs if not r["sent"]]
 
     def _busy(self):
         """Percent of the whole processor since the last look."""
@@ -69,18 +80,16 @@ class Recorder:
         used = [(name, round(100 * (ticks - before[p][1]) / TICKS / past, 1)) for p, (name, ticks) in each.items() if p in before]
         return sorted((u for u in used if u[1] >= 1), key=lambda u: -u[1])[:BUSIEST]
 
-    def look(self, now, sensors, tune, rpm):
+    def look(self, now, sensors, what, rpm, running):
         """Once a second. True when a run was just completed."""
-        if tune.running and not self.on:
+        if running and not self.on:
             self.on, self._begin, self._until = True, now, None
             self.rows = deque(self.rows, maxlen=MOST)
             self.programs = [p for p in self.programs if now - p[0] <= BEFORE_S]
-        view = tune.view(now)
-        self.rows.append((now, view["part"], view["part"] and tune.target and round(tune.target, 1), round(tune.load.share, 3), view["fan"], rpm,
-                          self._busy(), *(sensors.get(k) for k in SEEN)))
+        self.rows.append((now, *(what.get(k) for k in WHAT), rpm, self._busy(), *(sensors.get(k) for k in SEEN)))
         if now - self._looked >= PROGRAMS_S:
             self.programs = self.programs[-(MOST // PROGRAMS_S):] + [(now, self._programs(now))]
-        if not self.on or tune.running:
+        if not self.on or running:
             return False
         self._until = self._until or now + AFTER_S
         if now < self._until:
@@ -90,16 +99,17 @@ class Recorder:
 
     def keep(self, about):
         begin = self._begin
-        self.last = {**about, "at": round(time.time()), "sent": False, "columns": COLUMNS,
-                     "rows": [(round(r[0] - begin), *r[1:]) for r in self.rows],
-                     "programs": [(round(at - begin), found) for at, found in self.programs]}
+        run = {**about, "at": round(time.time()), "sent": False, "columns": COLUMNS,
+               "rows": [(round(r[0] - begin), *r[1:]) for r in self.rows],
+               "programs": [(round(at - begin), found) for at, found in self.programs]}
+        self.runs = [*self.unsent(), json.loads(json.dumps(run, default=str))][-RUNS:]
         self.rows = deque(self.rows, maxlen=BEFORE_S)
         return self.save()
 
     def save(self):
         try:
             with open(self.path + ".tmp", "w") as f:
-                json.dump(self.last, f)
+                json.dump(self.runs, f)
             os.replace(self.path + ".tmp", self.path)
             return True
         except OSError:
@@ -129,12 +139,22 @@ def ask(method, url, data=None, key=None):
     return status, answer if isinstance(answer, dict) else {}
 
 
+def client():
+    try:
+        name = update.get_test(CLIENT).decode().strip()
+    except update.UpdateError as e:
+        raise SendError("not_set_up" if str(e) == "not_found" else "offline") from e
+    if not re.fullmatch(r"[A-Za-z0-9._]{10,40}", name):
+        raise SendError("not_set_up")
+    return name
+
+
 class Sender:
     """`code`: what the owner has to type on GitHub's page, while it waits for that."""
 
     def __init__(self, path, ask=ask, clock=time.time):
         self.path, self.ask, self.clock = path, ask, clock
-        self.code = self._device = None
+        self.code = self._device = self._client = None
         try:
             with open(path) as f:
                 self.key = json.load(f)
@@ -158,11 +178,13 @@ class Sender:
         except OSError:
             pass
 
+    def _name(self):
+        self._client = self._client or client()
+        return self._client
+
     def begin(self):
         """Asks GitHub for a code."""
-        if not CLIENT_ID:
-            raise SendError("not_set_up")
-        status, a = self.ask("POST", "https://github.com/login/device/code", {"client_id": CLIENT_ID})
+        status, a = self.ask("POST", "https://github.com/login/device/code", {"client_id": self._name()})
         if status != 200 or not all(a.get(k) for k in ("device_code", "user_code")):
             raise SendError("no_code")
         self.code, self._device = a["user_code"], a["device_code"]
@@ -174,7 +196,7 @@ class Sender:
             self.code = None
             raise SendError("too_late")
         status, a = self.ask("POST", "https://github.com/login/oauth/access_token", {
-            "client_id": CLIENT_ID, "device_code": self._device, "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+            "client_id": self._name(), "device_code": self._device, "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
         if a.get("access_token"):
             self._keep(a)
             self.code = None
@@ -190,7 +212,7 @@ class Sender:
     def _token(self):
         if self.key["until"] is not None and self.key["until"] - self.clock() < SOON_S:
             status, a = self.ask("POST", "https://github.com/login/oauth/access_token", {
-                "client_id": CLIENT_ID, "grant_type": "refresh_token", "refresh_token": self.key["refresh"]})
+                "client_id": self._name(), "grant_type": "refresh_token", "refresh_token": self.key["refresh"]})
             if status >= 500:
                 raise SendError("offline")
             if not a.get("access_token"):

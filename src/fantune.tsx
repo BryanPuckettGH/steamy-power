@@ -6,7 +6,6 @@ import { FaMagic } from "react-icons/fa";
 import { api, type FanTune, type State, type TunedFan } from "./api";
 import { staysOn, syncAwake } from "./awake";
 import { CurveChart, tempColor } from "./charts";
-import { openDeveloper } from "./developer";
 import { exactly, list, num } from "./say";
 import { T } from "./strings";
 import { ACCENT, Styles } from "./styles";
@@ -173,11 +172,6 @@ function TuneWindow({ first, closeModal, close }: { first: State; closeModal?: (
         {shown === "how" && <Before test={test} note={note ?? blocked} />}
         {shown === "running" && <Running state={state} test={test} stop={() => void api.stopFanTune().then(look, () => undefined)} />}
         {shown === "failed" && <VerdictBox v={{ tone: "idle", text: C.noResult, detail: X.reasons[test.last!] ?? C.reasons[test.last!] }} />}
-        {(shown === "failed" || shown === "result") && state.is_test && (
-          <Focusable className="sl-buttons" flow-children="row">
-            <Press onPress={() => { leave(); openDeveloper(state); }}>Send report</Press>
-          </Focusable>
-        )}
         {shown === "result" && test.result && <Result state={state} r={test.result} again={() => setRetry(true)} stopUsing={() => use(false)} />}
       </div>
     </ConfirmModal>

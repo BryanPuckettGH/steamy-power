@@ -297,12 +297,28 @@ export type FanTune = {
 
 /** Only in test versions, see results.py. */
 export type Results = {
-  run: { at: number; ended: string; seconds: number; sent: boolean } | null;
+  run: { at: number; sent: boolean } | null;
+  unsent: number;
   recording: boolean;
   signed_in: boolean;
   code: string | null;
   busy: boolean;
   error: string | null;
+};
+
+/** The tests of a test version, see lab.py. */
+export type Lab = {
+  testing: boolean;
+  finishing: boolean;           // the last seconds are still being written down
+  test: string | null;          // null while testing: the break before the next one
+  part: string | null;
+  moving: boolean;              // the page has to show something that moves
+  left_s: number;
+  minutes: Record<string, number>;
+  done: { test: string; ended: string; points?: TunedFan["points"] }[];
+  watts: Num;
+  temp: Num;
+  rpm: Num;
 };
 
 /** Our other apps. */
@@ -331,6 +347,9 @@ export const api = {
   setEngine: callable<[part: "gpu" | "cpu", value: string, source: Source], boolean>("set_engine"),
   checkUpdate: callable<[now: boolean], Found>("check_update"),
   downloadUpdate: callable<[], UpdateFile>("download_update"),
+  labState: callable<[], Lab>("lab_state"),
+  runTests: callable<[which: string], string | false>("run_tests"),
+  stopTests: callable<[], boolean>("stop_tests"),
   resultsState: callable<[], Results>("results_state"),
   sendResults: callable<[], boolean>("send_results"),
   forgetSender: callable<[], boolean>("forget_sender"),

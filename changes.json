@@ -1,5 +1,14 @@
 [
   {
+    "version": "3.9.0-alpha.2",
+    "date": "2026-12-28",
+    "changes": [
+      "The whole page is now only test buttons: run everything, or one short test at a time.",
+      "Each test writes down what the handheld does every second, plus details about the device, for the report.",
+      "What to do: close your game, press Run everything, leave the page open until it is done, then press Send report."
+    ]
+  },
+  {
     "version": "3.9.0-alpha.1",
     "date": "2026-12-28",
     "changes": [

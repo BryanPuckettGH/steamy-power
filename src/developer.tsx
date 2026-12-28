@@ -12,8 +12,8 @@ import { explain, installVersion } from "./update";
 
 type Test = Awaited<ReturnType<typeof api.checkTestVersion>>;
 
-const LOCKED = "Kid Mode is on. Enter the PIN at the top first.";
-const why = (error: string) => (error === "not_found" ? "There is no test version right now." : error === "locked" ? LOCKED : explain(error));
+export const LOCKED = "Kid Mode is on. Enter the PIN at the top first.";
+export const why = (error: string) => (error === "not_found" ? "There is no test version right now." : error === "locked" ? LOCKED : explain(error));
 
 const NOT_SENT: Record<string, string> = {
   not_set_up: "Sending is not set up yet in this test version.",
@@ -26,7 +26,7 @@ const NOT_SENT: Record<string, string> = {
 };
 
 /** The newest test, and the button that sends it. */
-function Report() {
+export function Report() {
   const [r, setR] = useState<Results | null>(null);
   useEffect(() => {
     let here = true;
@@ -43,13 +43,9 @@ function Report() {
   return (
     <div className="sl-card" style={{ marginTop: 12 }}>
       <div style={{ fontSize: 15, fontWeight: 700 }}>
-        {r.recording ? "Recording the test" : !run ? "No test to send yet" : run.sent ? "Report sent" : "A test report is ready to send"}
+        {r.recording ? "Recording the test" : !run ? "No test to send yet" : !r.unsent ? "Everything is sent" : r.unsent === 1 ? "1 report is ready to send" : `${r.unsent} reports are ready to send`}
       </div>
-      {run && !r.recording && (
-        <div className="sl-note" style={{ marginTop: 6 }}>
-          {`Fan profile test of ${new Date(run.at * 1000).toLocaleString(T.locale, { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}, ${run.ended === "finished" ? "finished" : `ended early (${run.ended})`}.`}
-        </div>
-      )}
+      {run && !r.recording && <div className="sl-note" style={{ marginTop: 6 }}>{`Last test: ${new Date(run.at * 1000).toLocaleString(T.locale, { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}.`}</div>}
       {r.code ? (
         <div style={{ marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
           On your phone, open <b>github.com/login/device</b> and type this code:
@@ -58,12 +54,12 @@ function Report() {
         </div>
       ) : (
         <div className="sl-note" style={{ marginTop: 6 }}>
-          It holds the watts, heat, fan, load and battery for each second, the names of the busiest programs, and the device model, BIOS and app version. It goes to your private GitHub repo, and only when you press the button.
+          It holds the watts, heat, fan, load and battery for each second, the busiest programs, and details about the device: model, BIOS, power limits, fan chip, battery health and Steamy's settings. No serial numbers, no account and no games. It goes to your private GitHub repo, and only when you press the button.
         </div>
       )}
       {r.error && <div className="sl-note" style={{ marginTop: 8, color: "#ffa64d" }}>{NOT_SENT[r.error] ?? "It could not be sent. Press Send report again."}</div>}
       <Focusable className="sl-buttons" flow-children="row">
-        {run && !r.recording && !run.sent && !r.code && <Press onPress={() => void api.sendResults()}>{r.busy ? "Sending..." : "Send report"}</Press>}
+        {r.unsent > 0 && !r.recording && !r.code && <Press onPress={() => void api.sendResults()}>{r.busy ? "Sending..." : "Send report"}</Press>}
         {(r.signed_in || r.code) && <Press onPress={() => void api.forgetSender()}>{r.code ? "Cancel" : "Sign out of GitHub"}</Press>}
       </Focusable>
     </div>
@@ -85,11 +81,11 @@ function DeveloperWindow({ state, closeModal, close }: { state: State; closeModa
     look();
     return () => void (here.current = false);
   }, []);
-  const install = async (which: "test" | "stable") => {
+  const install = async () => {
     if (busy) return;
     setBusy(true);
     setNote("Downloading and checking...");
-    const problem = await installVersion(which).catch(() => T.update.failed);
+    const problem = await installVersion("test").catch(() => T.update.failed);
     if (!here.current) return;
     setBusy(false);
     setNote(problem === null ? null : why(problem));
@@ -104,9 +100,7 @@ function DeveloperWindow({ state, closeModal, close }: { state: State; closeModa
         <Styles />
         <VerdictBox
           v={
-            state.is_test
-              ? { tone: "wait", text: `You are on test version ${state.version}`, detail: "It is unfinished and may do strange things. Go back to the normal version before somebody else uses this handheld." }
-              : { tone: "good", text: `You are on the normal version, ${state.version}`, detail: "Test versions are unfinished. Your settings are kept, and come back when you go back." }
+            { tone: "good", text: `You are on the normal version, ${state.version}`, detail: "Test versions are unfinished. Your settings are kept, and come back when you go back." }
           }
         />
         <div className="sl-card" style={{ marginTop: 12 }}>
@@ -119,15 +113,11 @@ function DeveloperWindow({ state, closeModal, close }: { state: State; closeModa
         </div>
         {note && <div className="sl-note" style={{ marginTop: 10, color: "#ffa64d" }}>{note}</div>}
         <Focusable className="sl-buttons" flow-children="row">
-          {fresh ? <Press onPress={() => void install("test")}>Install the test version</Press> : <Press onPress={look}>Look again</Press>}
-          {state.is_test && <Press onPress={() => void install("stable")}>Back to the normal version</Press>}
+          {fresh ? <Press onPress={() => void install()}>Install the test version</Press> : <Press onPress={look}>Look again</Press>}
         </Focusable>
-        {state.is_test && <Report />}
-        {!state.is_test && (
-          <Focusable className="sl-buttons" flow-children="row">
-            <Press onPress={off}>Turn developer mode off</Press>
-          </Focusable>
-        )}
+        <Focusable className="sl-buttons" flow-children="row">
+          <Press onPress={off}>Turn developer mode off</Press>
+        </Focusable>
       </div>
     </ConfirmModal>
   );
@@ -137,23 +127,18 @@ export function openDeveloper(state: State) {
   const modal: { Close: () => void } = showModal(<DeveloperWindow state={state} close={() => modal.Close()} />, window, { strTitle: "Developer mode" });
 }
 
-/** At the top of the panel. A test version always says that it is one. */
+/** At the top of the panel. A test version has a page of its own instead, see lab.tsx. */
 export function DeveloperRow({ state }: { state: State }) {
-  if (!state.developer && !state.is_test) return null;
+  if (!state.developer) return null;
   const open = () => openDeveloper(state);
   return (
     <Row>
-      <Focusable
-        className={`sl-sec-head sl-sec${state.kid.locked ? " sl-locked" : ""}`}
-        style={state.is_test ? { background: "rgba(255,166,77,.18)", borderColor: "#ffa64d" } : undefined}
-        onActivate={open}
-        onClick={open}
-      >
+      <Focusable className={`sl-sec-head sl-sec${state.kid.locked ? " sl-locked" : ""}`} onActivate={open} onClick={open}>
         <span className="sl-sec-title">
-          <FaFlask color={state.is_test ? "#ffa64d" : undefined} />
+          <FaFlask />
           <span>
-            {state.is_test ? "Test version" : "Developer mode"}
-            <small className="sl-sister">{state.is_test ? `${state.version}. Press to go back` : "Try unfinished versions"}</small>
+            Developer mode
+            <small className="sl-sister">Try unfinished versions</small>
           </span>
         </span>
         <FaChevronRight size={11} />

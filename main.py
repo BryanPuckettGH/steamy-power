@@ -10,6 +10,7 @@ import asyncio
 import copy
 import dataclasses
 import functools
+import math
 import os
 import subprocess
 import threading
@@ -17,7 +18,7 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, fantune, goodbye, handhelds, hw, lowbattery, rename, results, settings as cfg, streaming, system, update
+from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, fantune, goodbye, handhelds, hw, lab, lowbattery, rename, results, settings as cfg, streaming, system, update
 from steamy.backups import Backups
 from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, easing, situation
 from steamy.curvefan import SLOWEST, CurveFan
@@ -208,6 +209,10 @@ class Plugin:
         self.recorder = results.Recorder(self.sys, os.path.join(RUNTIME, "last-test.json"))
         self.sender = results.Sender(os.path.join(RUNTIME, "results-key.json"))
         self.sending, self.send_error = None, None
+        self.lab = lab.Lab(self.tune.load)
+        self.todo, self.done = deque(), []      # tests that are still to come, and how those before ended
+        self._doing = None                      # the fan profile test runs as one of them
+        self._lab_test, self._break_since, self._page_at, self._keeping = None, None, -1e9, False
         self.saver = Saver(self.sys, os.path.join(RUNTIME, "battery-saver.json"), decky.logger.error)
         self.sensors, self.history = {}, deque(maxlen=300)
         self.rpm = None
@@ -326,6 +331,8 @@ class Plugin:
         self.bt.end("interrupted")
         self.ct.end("interrupted")
         self.tune.end("interrupted")
+        self.todo.clear()
+        self.lab.end("interrupted")
         if self.sending:
             self.sending.cancel()
         await self._stop_diagnosis()
@@ -398,13 +405,15 @@ class Plugin:
     @property
     def measuring(self):
         """One of the two tests that hold the fan and the power for some minutes."""
-        return self.ct.running or self.tune.running
+        return self.ct.running or self.tune.running or self.lab.running
 
     @property
     def now(self):
         """The choices in use."""
         if self.ct.running:
             return self._for_now({**easing(coolingtest.CHOICE), "sync_fan": False, "preset": CUSTOM, "steps": coolingtest.STEPS}, False)
+        if self.lab.running and not self.lab.own:
+            return self._for_now({**easing(fantune.CHOICE), "sync_fan": False, "preset": CUSTOM, "steps": self.lab.steps()}, False)
         if self.tune.running:
             return self._for_now({**easing(fantune.CHOICE), "sync_fan": False, "preset": CUSTOM, "steps": self.tune.steps()}, False)
         if self.bt.running:
@@ -551,6 +560,7 @@ class Plugin:
                 await self._watch_off(now, s)
                 await self._watch_cooling(now, s)
                 await self._watch_tune(now, s)
+                await self._watch_lab(now, s)
                 self._record(now, s)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
@@ -945,7 +955,7 @@ class Plugin:
         if keep:
             clean = timers and {str(k): int(v) for k, v in timers.items() if isinstance(v, int) and v > 0}
             await asyncio.to_thread(self.bt.keep_timers, clean or None)
-        return {"awake": self.bt.running or self.measuring, "timers": self.bt.timers}
+        return {"awake": self.bt.running or self._testing() or self.measuring, "timers": self.bt.timers}
 
     # ------------------------------------------------------------ cooling test
     def _can_cool(self):
@@ -978,6 +988,13 @@ class Plugin:
 
     async def _end_measuring(self, why):
         before = self.now
+        if self.todo:
+            self.todo.clear()
+            if not self.measuring:      # in the break between two tests
+                self._ended("break", why)
+                await decky.emit("lab", why)
+        if self.lab.running:
+            await self._lab_news(self.lab.end(why), before)
         if self.ct.running:
             await self._cooling_news(self.ct.end(why), before)
         if self.tune.running:
@@ -1029,27 +1046,127 @@ class Plugin:
 
     def _record(self, now, s):
         try:
-            if self.recorder.look(now, s, self.tune, self.rpm):
-                self.recorder.keep(self._about_test())
+            part = self.tune.view(now)["part"] if self.tune.running else None
+            what = {"page": int(now - self._page_at < 3), "work": round(self.lab.load.share, 3)}
+            if self.lab.running:
+                what.update(test=self._lab_test, part="cooling down" if self.lab.cooling else self.lab.stage["name"], target_w=self.lab.target, fan=self.lab.fan)
+            elif part:
+                what.update(test=lab.PROFILE, part=part, target_w=self.tune.target and round(self.tune.target, 1), fan=self.tune.fan)
+            if self.recorder.look(now, s, what, self.rpm, self._testing()):
+                self._keeping = True
+                self.tasks.append(asyncio.get_running_loop().create_task(self._keep_run()))
         except Exception:       # only for finding out more: it must never reach the fan
             decky.logger.exception("recording failed")
 
-    def _about_test(self):
-        found = self.tune.result if self.tune.last == "finished" else None
-        return {"version": own_version(), "device": {k: self.info.get(k) for k in ("model", "bios", "os", "kernel")}, "ended": self.tune.last,
-                "result": found, "points": self.tune.points, "power_mode": self.power.mode(), "charger": bool(self.sensors.get("ac_online")),
-                "battery": self.sensors.get("battery_pct"), "other_tools": [c["name"] for c in self.conflicts]}
+    def _testing(self):
+        return self.lab.running or self.tune.running or bool(self.todo)
+
+    async def _keep_run(self):
+        try:
+            about = {"version": own_version(), "ended": self.done[-1]["ended"] if self.done else self.tune.last, "tests": list(self.done),
+                     "report": await self._report_data(), "events": self._events()[-200:]}
+            self.recorder.keep(about)
+        except Exception:
+            decky.logger.exception("the recording could not be kept")
+        finally:
+            self._keeping = False
+
+    # ------------------------------------------------------------ the tests of a test version
+    async def _watch_lab(self, now, s):
+        """One test after the other, with a break to cool down."""
+        before = self.now
+        if self.lab.running:
+            news = self.lab.look(now, s, bool(self.game["appid"]), self.fan.gave_up is not None)
+            if news:
+                await self._lab_news(news, before)
+            return
+        if self._doing and not self.tune.running:
+            self._doing = None
+            self._ended(lab.PROFILE, self.tune.last, points=self.tune.points, steps=self.tune.result and self.tune.result["steps"])
+        if self.tune.running or not self.todo:
+            self._break_since = None
+            return
+        self._break_since = self._break_since or now
+        warm = s["control_temp"] is None or s["control_temp"] >= lab.BREAK_C
+        if self.done and warm and now - self._break_since < lab.BREAK_S:
+            return
+        self._break_since = None
+        await self._begin_test(self.todo.popleft(), now, before)
+
+    async def _begin_test(self, test, now, before):
+        if test == lab.PROFILE:
+            started = await self._start_tune(anyway=True)
+            self._doing = started == "started"
+            if not self._doing:
+                self._ended(test, started)
+                await decky.emit("lab", started)
+            return
+        self._needed_custom = self.settings["fan_needs_custom"]
+        self._lab_test = test
+        self.lab.begin(test, now, self.sensors["ac_online"])
+        self._event("lab", test=test)
+        await self._hand_over(before)
+
+    def _ended(self, test, why, **more):
+        self.done.append({"test": test, "ended": why, **more})
+        self._event("lab", test=test, ended=why)
+        if why not in lab.HARMLESS:
+            self.todo.clear()
+
+    async def _lab_news(self, news, before):
+        if self.lab.running:
+            after = self.now
+            if before.data != after.data and before.parts() != after.parts() or before["power"] != after["power"]:
+                await self._hand_over(before)
+            return
+        self._ended(self._lab_test, news)
+        self._measured(before)
+        await decky.emit("lab", news)
+
+    @setting
+    async def run_tests(self, which):
+        """"started", or why not. `which`: one of lab.ALL, or "all"."""
+        tests = lab.ALL if which == "all" else (which,) if which in lab.ALL else ()
+        if not tests or not update.is_test(own_version()) or not self._can_tune():
+            return "unavailable"
+        if self._diagnosing() or self.bt.state or self.measuring or self._testing() or self.recorder.on or self._keeping:
+            return "busy"
+        ready = fantune.ready(self.sensors, self.game["appid"], 0)
+        if not all(ready.values()):
+            return next(k for k, ok in ready.items() if not ok)
+        if which == "all" and not self.sensors["ac_online"] and (self.sensors["battery_pct"] or 0) < lab.ALL_BATTERY:
+            return "battery_all"
+        self._off_at, self._break_since = None, None
+        self.done, self.todo = [], deque(tests)
+        await decky.emit("lab", "started")
+        return "started"
+
+    async def stop_tests(self):
+        """Also with Kid Mode, like the other tests."""
+        if self._testing():
+            await self._end_measuring("cancelled")
+        return True
+
+    async def lab_state(self):
+        now = self._page_at = time.monotonic()
+        doing = self._lab_test if self.lab.running else lab.PROFILE if self.tune.running else None
+        left = self.lab.left(now) if self.lab.running else (1 - self.tune.view(now)["done"]) * lab.PROFILE_S if self.tune.running else 0
+        return {"testing": self._testing(), "finishing": self.recorder.on or self._keeping, "test": doing,
+                "part": "cooling down" if self.lab.cooling else self.lab.stage["name"] if self.lab.running else self.tune.view(now)["part"],
+                "moving": self.lab.running and self.lab.stage["moving"] and not self.lab.cooling, "left_s": round(left + lab.lasts(self.todo)),
+                "minutes": {t: math.ceil(lab.lasts([t]) / 60) for t in lab.ALL} | {"all": math.ceil((lab.lasts(lab.ALL) + 240) / 60)},
+                "done": self.done, "watts": self._watts_lately(), "temp": self.sensors.get("control_temp"), "rpm": self.rpm}
 
     async def results_state(self):
         run = self.recorder.last
-        return {"run": run and {"at": run["at"], "ended": run["ended"], "seconds": len(run["rows"]), "sent": run["sent"]}, "recording": self.recorder.on,
+        return {"run": run and {"at": run["at"], "sent": run["sent"]}, "unsent": len(self.recorder.unsent()), "recording": self.recorder.on,
                 "signed_in": self.sender.key is not None, "code": self.sender.code, "busy": bool(self.sending and not self.sending.done()), "error": self.send_error}
 
     @setting
     async def send_results(self):
         """Somebody pressed Send report. The first time GitHub has to be told who that is: then the page
         shows a code, and it goes on by itself once that was typed there."""
-        if self.recorder.last is None or self.sending and not self.sending.done():
+        if not self.recorder.unsent() or self.sending and not self.sending.done():
             return False
         self.send_error = None
         self.sending = asyncio.get_running_loop().create_task(self._send_results())
@@ -1063,10 +1180,10 @@ class Plugin:
                 while wait is not None:
                     await asyncio.sleep(wait)
                     wait = await asyncio.to_thread(self.sender.poll)
-            run = self.recorder.last
-            await asyncio.to_thread(self.sender.send, run)
-            run["sent"] = True
-            self.recorder.save()
+            for run in self.recorder.unsent():
+                await asyncio.to_thread(self.sender.send, run)
+                run["sent"] = True
+                self.recorder.save()
             self._event("results", now="sent")
         except results.SendError as e:
             self.send_error = str(e)
@@ -1107,12 +1224,15 @@ class Plugin:
 
     @setting
     async def start_fan_tune(self):
-        """"started", or why not."""
+        return await self._start_tune()
+
+    async def _start_tune(self, anyway=False):
+        """"started", or why not. `anyway`: also when something else uses power, to find out what."""
         if not self._can_tune():
             return "unavailable"
         if self._diagnosing() or self.bt.state or self.measuring:
             return "busy"
-        if not all(fantune.ready(self.sensors, self.game["appid"], self._watts_lately()).values()):
+        if not all(fantune.ready(self.sensors, self.game["appid"], 0 if anyway else self._watts_lately()).values()):
             return "not_ready"
         before, self._needed_custom = self.now, self.settings["fan_needs_custom"]
         self._off_at = None
@@ -2243,7 +2363,7 @@ class Plugin:
         return await (self._download(update.download_test, own_version()) if which == "test" else self._download(update.download, None))
 
     async def _download(self, download, current):
-        if self.bt.running or self.measuring or self._off_at is not None:
+        if self.bt.running or self.measuring or self.todo or self._off_at is not None:
             return {"error": "testing"}      # the update would end the test
         try:
             r = await asyncio.to_thread(download, RUNTIME, current, decky_name())
@@ -2266,13 +2386,11 @@ class Plugin:
         self._event("sister_downloaded", which=which, version=r["version"])
         return r
 
-    async def save_report(self):
-        """Works on every model, also an unknown one. Nothing is written to the device."""
-        now = time.monotonic()
+    async def _report_data(self):
         ec = self.ec if self.ec_ok else None
         choices = {f"choices, {k}": {n: v for n, v in s.items() if n != "profiles"} if s else "follows the other"
                    for k, s in self.settings["sets"].items()}
-        data = {
+        return {
             "device": {**self.info, "app version": own_version(),
                        "recognized as": self.device["name"] if self.supported else "not recognized",
                        "picked by hand": self.device["by_hand"] and f"yes, by itself: {self.device['found'] or 'not recognized'}",
@@ -2304,14 +2422,22 @@ class Plugin:
             "mode SteamOS prefers": self.steamos_mode or "not found in its files",
             "other tools": ", ".join(c["name"] for c in self.conflicts) or "none found",
         }
+
+    def _events(self):
+        # Which games somebody plays is nobody's business.
+        return [(t, code, {"running": bool(kw.get("appid"))} if code == "game" else kw) for t, code, kw in self.log.read()]
+
+    async def save_report(self):
+        """Works on every model, also an unknown one. Nothing is written to the device."""
+        now = time.monotonic()
+        ec = self.ec if self.ec_ok else None
+        data = await self._report_data()
         rows = [(round(now - t), *rest) for t, *rest in self.history]
         extra = self._diagnosis_report() + self._chip_report() if ec or self.diag else []
         if self.fan_test:
             extra.append(("fan test", self.fan_test.report()))
         extra.append(("system log", [anyreport.masked(line) for line in await asyncio.to_thread(system.journal)]))
-        # Which games somebody plays is nobody's business.
-        events = [(t, code, {"running": bool(kw.get("appid"))} if code == "game" else kw)
-                  for t, code, kw in self.log.read()]
+        events = self._events()
         path = await asyncio.to_thread(system.save_report, decky.DECKY_USER_HOME, data, events, rows, extra)
         self.report_path = path
         return path
