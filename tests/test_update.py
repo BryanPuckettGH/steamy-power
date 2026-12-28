@@ -234,6 +234,28 @@ def test_a_test_version_and_the_way_back(tmp_path):
     assert not update.offers(VERSION, "99.0.0-alpha.2")
 
 
+def test_the_newest_test_version_is_always_found(tmp_path, monkeypatch):
+    """GitHub hands out old files by the name of the branch for some minutes, each for itself."""
+    new, old = "a" * 40, "b" * 40
+    refs = f"0043{old} refs/heads/alpha-next\n003e{new} refs/heads/alpha\n003d{old} refs/heads/main\n".encode()
+    seen, files = [], alpha("99.0.0-alpha.2")
+
+    def get(repo, path, branch="main"):
+        seen.append(branch)
+        return (files if branch == new else alpha("99.0.0-alpha.1"))(path)
+    monkeypatch.setattr(update, "_get", get)
+    monkeypatch.setattr(update.newest_commit, "__defaults__", (lambda url, most: refs,))
+    assert update.latest_test()[0] == "99.0.0-alpha.2"
+    assert update.download_test(str(tmp_path), "99.0.0-alpha.1", NEW)["version"] == "99.0.0-alpha.2"
+    assert set(seen) == {new}
+    # Without that answer it still works, as before.
+    def none(url, most):
+        raise update.UpdateError("offline")
+    assert update.newest_commit("alpha", none) is None and update.newest_commit("alp", lambda *a: refs) is None
+    monkeypatch.setattr(update.newest_commit, "__defaults__", (none,))
+    assert update.latest_test()[0] == "99.0.0-alpha.1" and seen[-1] == "alpha"
+
+
 def test_settings_survive_the_tests(tmp_path):
     from steamy import settings
     path = str(tmp_path / "settings.json")

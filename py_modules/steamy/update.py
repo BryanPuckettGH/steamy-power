@@ -18,6 +18,7 @@ import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from http.client import HTTPException
 
 
 @dataclass(frozen=True)
@@ -97,14 +98,18 @@ def due(seen):
     return True
 
 
-def _get(repo, path, branch="main"):
-    url = f"https://raw.githubusercontent.com/BryanPuckettGH/{repo}/{branch}/{path}"
+def _read(url, most):
+    """At most one byte more than `most`."""
     ca = next((c for c in CERTIFICATES if os.path.exists(c)), None)
     try:
         with urllib.request.urlopen(url, timeout=20, context=ssl.create_default_context(cafile=ca)) as r:
-            data = r.read(MAX_BYTES + 1)
-    except OSError as e:   # every urllib error is one
+            return r.read(most + 1)
+    except (OSError, HTTPException) as e:   # every urllib error is an OSError, a connection that ends too early is not
         raise UpdateError("not_found" if getattr(e, "code", None) == 404 else "offline") from e
+
+
+def _get(repo, path, branch="main"):
+    data = _read(f"https://raw.githubusercontent.com/BryanPuckettGH/{repo}/{branch}/{path}", MAX_BYTES)
     if len(data) > MAX_BYTES:
         raise UpdateError("bad_file")
     return data
@@ -131,6 +136,23 @@ def get_test(path):
     return _get(OURS.repos[0], path, TESTS)
 
 
+def newest_commit(branch, read=_read):
+    """Where a branch stands right now, or None. Files asked for by the name of the branch can be up
+    to 5 minutes old, each by itself. This is what git asks before a fetch, and GitHub keeps no copy of it."""
+    try:
+        refs = read(f"https://github.com/BryanPuckettGH/{OURS.repos[0]}.git/info/refs?service=git-upload-pack", 1_000_000)
+    except UpdateError:
+        return None
+    found = re.search(rf"([0-9a-f]{{40}}) refs/heads/{re.escape(branch)}\n", refs.decode("ascii", "replace"))
+    return found and found[1]
+
+
+def fresh_test():
+    """Like `get_test`, but always the newest, and every file from the same version."""
+    at = newest_commit(TESTS) or TESTS
+    return lambda path: _get(OURS.repos[0], path, at)
+
+
 def latest(fetch=get):
     try:
         version = json.loads(fetch("package.json"))["version"]
@@ -141,8 +163,9 @@ def latest(fetch=get):
     return version
 
 
-def latest_test(fetch=get_test):
+def latest_test(fetch=None):
     """(version, what it is for) of the newest test version."""
+    fetch = fetch or fresh_test()
     try:
         version = json.loads(fetch("package.json"))["version"]
         about = next((v["changes"] for v in json.loads(fetch("changes.json")) if v["version"] == version), [])
@@ -187,7 +210,8 @@ def check_zip(data, version, name, key):
         raise UpdateError("too_soon")
 
 
-def download_test(folder, current, name, fetch=get_test):
+def download_test(folder, current, name, fetch=None):
+    fetch = fetch or fresh_test()
     version, _ = latest_test(fetch)
     if version == current:
         raise UpdateError("up_to_date")

@@ -2529,6 +2529,10 @@ class Plugin:
         except update.UpdateError as e:
             self._event("update_failed", why=str(e))
             return {"error": str(e)}
+        except Exception as e:      # a full disk, for example: say it, and leave a trace
+            decky.logger.exception("the update could not be fetched")
+            self._event("update_failed", why=type(e).__name__)
+            return {"error": "failed"}
         self._event("update_downloaded", version=r["version"])
         self.updating_at = time.monotonic()
         return r

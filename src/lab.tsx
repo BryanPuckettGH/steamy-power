@@ -53,6 +53,7 @@ const ENDED: Record<string, string> = {
 };
 
 /** GitHub can show the test version before this one for a few minutes. */
+const NO_INSTALL = "Decky did not start the installation. Nothing was changed. Press it again.";
 const isNewer = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true }) > 0;
 
 const time = (s: number) => (s < 60 ? "less than a minute" : `about ${Math.round(s / 60)} min`);
@@ -377,6 +378,7 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
   const [newer, setNewer] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [moving, setMoving] = useState<["test" | "stable", string] | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [cleaned, setCleaned] = useState(false);
   const here = useRef(true);
@@ -411,14 +413,31 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
     setCleaned(after);
     setAsking(which);
   };
+  // Said right under the button, because the top of the page can be out of sight.
   const install = async (which: "test" | "stable") => {
     if (busy) return;
     setBusy(true);
-    setNote("Downloading and checking...");
-    const problem = await installVersion(which).catch(() => T.update.failed);
+    setMoving([which, "Downloading and checking..."]);
+    const problem = await installVersion(which).catch(() => NO_INSTALL);
     if (!here.current) return;
     setBusy(false);
-    setNote(problem === null ? null : why(problem));
+    setMoving(problem === null ? null : [which, problem]);
+  };
+  // Asks GitHub at every press, so it never gets an older one than there is.
+  const check = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMoving(["test", "Looking for a newer test version..."]);
+    const t: Awaited<ReturnType<typeof api.checkTestVersion>> = await api.checkTestVersion().catch(() => ({ error: "offline" }));
+    if (!here.current) return;
+    setBusy(false);
+    if (t.error !== undefined) return setMoving(["test", why(t.error)]);
+    if (!isNewer(t.version, state.version)) {
+      setNewer(null);
+      return setMoving(["test", `You have the newest one, ${state.version}.`]);
+    }
+    setNewer(t.version);
+    await install("test");
   };
   const button = (key: string, label: string, press: () => void, does?: string) => (
     <Row key={key}>
@@ -454,6 +473,7 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
         ) : (
           <>
             {note && <Note warn>{note}</Note>}
+            {button("newer", "Check for updates", () => void check(), moving?.[0] === "test" ? moving[1] : newer ? `Test version ${newer} is out. Press to get it.` : "Gets the newest test version, if there is a newer one.")}
             {/* Somebody who comes back after half an hour should not have to look for it. */}
             {lab.numbers > 0 && (
               <Row>
@@ -486,8 +506,7 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
             )}
             {button("thanks", "What is this?", () => openThanks())}
             {lab.numbers > 0 && button("numbers", "Show the numbers", () => void openNumbers(), "All on one screen, for a photo.")}
-            {newer && button("newer", `Get test version ${newer}`, () => void install("test"))}
-            {button("back", "Back to the normal version", () => void install("stable"), "Your own settings come back too. Send the report first.")}
+            {button("back", "Back to the normal version", () => void install("stable"), moving?.[0] === "stable" ? moving[1] : "Your own settings come back too. Send the report first.")}
           </>
         )}
       </PanelSection>

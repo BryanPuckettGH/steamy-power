@@ -143,7 +143,7 @@ function DeveloperWindow({ state, closeModal, close }: { state: State; closeModa
     const problem = await installVersion("test").catch(() => T.update.failed);
     if (!here.current) return;
     setBusy(false);
-    setNote(problem === null ? null : why(problem));
+    setNote(problem);      // already a sentence
     if (problem === null) leave();      // Decky's own window takes over
   };
   const off = () => void api.setSetting("developer", false, state.source.shown).then(leave, leave);
