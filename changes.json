@@ -1,5 +1,13 @@
 [
   {
+    "version": "3.9.0-alpha.8",
+    "date": "2026-12-28",
+    "changes": [
+      "A short extra run for the Legion Go. It checks whether Indie really holds its few watts after full power, tries four ways to make it so, and does the graphics part again.",
+      "What to do: pull the charger out, press Short extra run, and press Send report when it is done."
+    ]
+  },
+  {
     "version": "3.9.0-alpha.7",
     "date": "2026-12-28",
     "changes": [

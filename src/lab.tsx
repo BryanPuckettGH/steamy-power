@@ -19,6 +19,7 @@ const BUTTONS: [id: string, name: string, does: string][] = [
   ["graphics", "Graphics", "Draws something heavy on this page."],
 ];
 const NAMES: Record<string, string> = {
+  limits: "Power limits",
   rest: "Power at rest", profile: "New fan profile", heat: "Heat", fan: "Fan speeds", graphics: "Graphics", load: "Steady load",
   device: "Its own fan", power: "Power choices", closed: "Page closed", break: "Break",
 };
@@ -446,7 +447,10 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
             </Row>
           </>
         ) : asking ? (
+          <>
+          {asking === "short" && lab.charger && <Note warn>The charger is in. Pull it out before you press Start.</Note>}
           <Questions before={lab.answers} earlier={COMPARED.includes(asking) ? lab.cleaned.earlier : null} cleaned={cleaned} start={(answers) => void run(asking, answers)} back={() => setAsking(null)} />
+          </>
         ) : (
           <>
             {note && <Note warn>{note}</Note>}
@@ -459,6 +463,7 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
               </Row>
             )}
             {lab.left > 0 && button("left", `Go on where it stopped (${lab.left} left)`, () => ask("left"), "Everything before that is saved.")}
+            {lab.minutes.short && lab.numbers > 0 && button("short", "Short extra run", () => ask("short"), `About ${lab.minutes.short} minutes, after Run everything. Pull the charger out first. It checks whether Indie really holds its few watts, and does the graphics again.`)}
             {button("all", "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. This is the one that helps the most. Close your game first. The battery should be at 40% or more.`)}
             {lab.charger && <Note>Best is without the charger, because then the battery measures the power too. If the battery is low, leave it in.</Note>}
             {BUTTONS.filter(([id]) => lab.minutes[id]).map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}

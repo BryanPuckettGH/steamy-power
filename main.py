@@ -25,7 +25,7 @@ from steamy.curvefan import SLOWEST, CurveFan
 from steamy.diagnose import LOUD_RPM, START_C, Diagnosis, dump, static_findings
 from steamy.fan import CUSTOM, GUARD_C, PRESETS, STEP_TEMPS, FanController, interp
 from steamy.kidmode import KidMode
-from steamy.power import CPU_MODES, GPU_MODES, PARTS, HeatCap, Power, nearest
+from steamy.power import CPU_MODES, GPU_MODES, PARTS, RAILS, HeatCap, Power, nearest
 from steamy.saver import EXTRAS, Saver
 
 goodbye.patch()       # before anything else, so that _unload gets its turn whenever Decky stops us
@@ -1106,7 +1106,7 @@ class Plugin:
 
     def _tests_left(self):
         done = {test for test, why in {d["test"]: d["ended"] for d in self.done}.items() if why not in lab.STOPS + lab.AGAIN}
-        return [t for t in lab.ALL if t in self.plan and t not in done]
+        return [t for t in lab.ORDER if t in self.plan and t not in done]
 
     def _lab_tests(self):
         """({test: its stages}, their order) for this handheld."""
@@ -1199,15 +1199,22 @@ class Plugin:
             # Later, when it had time to cool down. The charger only gets in the way once.
             self.todo.insert(0 if why == "charger" else len(self.todo), test)
 
+    def _leave_as(self, way):
+        """`way` out of the Custom mode, for the one test that compares them."""
+        self.power.leaving = way
+        self.power.leaving_with = dict(zip(RAILS, lab.INDIE_W))
+
     async def _lab_news(self, news, before):
         if self.lab.running:
             if self.fan.gave_up:
                 self.fan.reset(time.monotonic())
+            self._leave_as(self.lab.stage["leave"])
             after = self.now
             if before.parts() != after.parts() or before["power"] != after["power"]:
                 await self._hand_over(before)
             await self._new_stage()
             return
+        self._leave_as(None)
         test = self._lab_test
         self._ended(test, news)
         self._graphics_look(test, "over")
