@@ -4,7 +4,10 @@ import asyncio
 import json
 
 import pytest
+from handheld_sim import CODES, PP
 from test_fantune import Heat, degrees_per_watt
+from test_handhelds import files
+from world import World
 from test_charging import battery
 
 import main
@@ -45,7 +48,7 @@ class Run(Heat):
 
 @pytest.fixture(autouse=True)
 def on_a_test_version(monkeypatch):
-    monkeypatch.setattr(main, "own_version", lambda: "3.9.0-alpha.3")
+    monkeypatch.setattr(main, "own_version", lambda: "3.9.0-alpha.4")
 
 
 def go(work):
@@ -212,6 +215,43 @@ def test_a_phone_in_the_same_wifi():
             await get(f"/{h.code}")
         assert not await main.handout.Handout(list, lambda: None).start()
     go(work)
+
+
+@pytest.mark.parametrize("code", [c for c in CODES if c != "83E1"])
+def test_other_handhelds(tmp_path, monkeypatch, code):
+    async def work():
+        w = World(tmp_path, monkeypatch, code=code)
+        monkeypatch.setattr(main.batterytest, "Load", Load)
+        p = await w.start()
+        await w.run(30)
+        stages, can = p._lab_tests()
+        assert lab.PROFILE not in can and "fan" not in can and ("power" in can) == p.power.works()
+        before = everything_there(w)
+        if code == "MS-1T8K":      # it starts in a mode that it does not take back
+            before[f"{PP}/profile"] = b"balanced"
+        written = []
+        write = p.sys.write
+        monkeypatch.setattr(p.sys, "write", lambda path, value: written.append(path) or write(path, value))
+        assert await p.run_tests("fan", ANSWERS) == "unavailable"
+        assert await p.run_tests("all", ANSWERS) == "started", p.sensors
+        for _ in range(2600):
+            await w.run(1)
+            if not p._testing():
+                break
+        await w.run(20)
+        assert [(d["test"], d["ended"]) for d in p.done] == [(t, "finished") for t in can]
+        assert not [f for f in written if "fan" in f or "pwm" in f], written
+        if not p.power.works():
+            assert not written
+        assert everything_there(w) == before
+        assert (await p.lab_numbers())["rows"] and p.recorder.last["report"]["device"]["model"]
+        assert "SECRET" not in json.dumps(p.recorder.last) and "rows" in await p.lab_report()
+        await p._unload()
+    go(work)
+
+
+def everything_there(w):
+    return {k: v for k, v in files(w).items() if not k.startswith("/proc")}
 
 
 def test_never_in_a_normal_version(tmp_path, monkeypatch):

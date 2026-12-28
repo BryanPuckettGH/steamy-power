@@ -22,6 +22,9 @@ REPO = "BryanPuckettGH/steamy-results"
 CLIENT = "client-id.txt"     # on the branch with the test versions: the name of the GitHub App. It is public, no secret
 BEFORE_S, AFTER_S = 90, 10   # seconds kept from before a test, and recorded after it
 MOST = 3600                  # rows
+NOTE = 1000                  # letters that somebody can write along
+MAILBOX = "mailbox.txt"      # on the branch with the test versions: where reports go. See mailbox/README.md on the main branch
+MOST_BYTES = 1_700_000       # that it takes
 RUNS = 8                     # tests kept until they are sent
 PROGRAMS_S = 5               # how often it looks which programs are at work, and at all other numbers
 SAVE_S = 60                  # how often a run is saved while it goes on
@@ -178,6 +181,66 @@ def client():
     if not re.fullmatch(r"[A-Za-z0-9._]{10,40}", name):
         raise SendError("not_set_up")
     return name
+
+
+def mailbox(fetch=None):
+    """Its address, or None as long as there is none."""
+    try:
+        address = (fetch or update.get_test)(MAILBOX).decode().strip()
+    except update.UpdateError as e:
+        if str(e) == "not_found":
+            return None
+        raise SendError("offline") from e
+    return address if re.fullmatch(r"https://[a-z0-9.-]+\.workers\.dev", address) else None
+
+
+def packed(run):
+    """As the mailbox takes it. What is least needed goes first when it is too long."""
+    run = {k: v for k, v in run.items() if k != "sent"}
+    for without in (None, "numbers", "programs", "bursts"):
+        run.pop(without, None)
+        body = json.dumps(run, separators=(",", ":"), ensure_ascii=False).encode()
+        if len(body) <= MOST_BYTES:
+            break
+    return body
+
+
+def post(address, run, model):
+    ca = next((c for c in update.CERTIFICATES if os.path.exists(c)), None)
+    model = re.sub(r"[^ -~]", "", model or "")[:60] or "unknown"
+    request = urllib.request.Request(f"{address}/report", packed(run), {
+        "Content-Type": "application/json", "User-Agent": update.OURS.name, "X-Steamy-Model": model, "X-Steamy-Version": run["version"]})
+    try:
+        with urllib.request.urlopen(request, timeout=60, context=ssl.create_default_context(cafile=ca)):
+            return
+    except urllib.error.HTTPError as e:
+        raise SendError({429: "slow_down", 503: "full"}.get(e.code, "offline" if e.code >= 500 else "failed")) from e
+    except OSError as e:
+        raise SendError("offline") from e
+
+
+def readable(run, most=6):
+    """All that is in it, for people: of long lists only the beginning, what matters most first."""
+    first = ("note", "answers", "tests", "report", "summary", "columns", "rows")
+    out = []
+
+    def show(name, v, deep):
+        pad = "  " * deep
+        if isinstance(v, dict) and v:
+            out.append(f"{pad}{name}:")
+            for k, x in v.items():
+                show(k, x, deep + 1)
+        elif isinstance(v, list) and any(isinstance(x, (list, dict)) for x in v):
+            out.append(f"{pad}{name}:")
+            for x in v[:most]:
+                out.append(f"{pad}  {json.dumps(x, ensure_ascii=False)[:300]}")
+            if len(v) > most:
+                out.append(f"{pad}  ... and {len(v) - most} more like these")
+        else:
+            out.append(f"{pad}{name}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}")
+    for k in (*[k for k in first if k in run], *[k for k in run if k not in first and k != "sent"]):
+        show(k, run[k], 0)
+    return "\n".join(out)
 
 
 class Sender:

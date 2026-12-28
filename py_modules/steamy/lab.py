@@ -58,11 +58,15 @@ TESTS = {
     # Does our own page use power?
     "closed": [stage("page closed", 40, 30, closed=True, burst=True)],
 }
+# For a handheld whose fan this app does not steer: it only watches what the handheld does by itself.
+WATCHED_HEAT = [stage("no load", 20), *(stage(f"{w} W", s, None, w) for w, s in ((8, 60), (12, 60), (15, 90))), stage("then no load", 60),
+                stage("20 W", 60, None, 20, power="aaa"), stage("and no load", 45)]
 PROFILE = "profile"          # the fan profile test, see fantune.py
 PROFILE_S = 330              # about
 ALL = ("rest", PROFILE, "heat", "fan", "graphics", "load", "device", "power", "closed")      # the most important ones first
 BUTTONS = {"all": ALL, "rest": ("rest", "closed"), "fan": ("fan", "device"), "heat": ("heat", "load", "power"), "graphics": ("graphics",),
            PROFILE: (PROFILE,)}
+NO_WATTS = 25.0              # where no sensor tells the watts, all work counts as this many
 ALL_BATTERY = 50             # percent for all of them without the charger
 TRIES = 2                    # for a test that the charger, or a warm handheld, got in the way of
 AGAIN = ("charger", "not_ready", "error")
@@ -84,13 +88,26 @@ def answers(given):
     return {"room_f": room, **{q: given[q] for q in QUESTIONS}}
 
 
-def lasts(tests):
-    return sum(PROFILE_S if t == PROFILE else sum(s["seconds"] for s in TESTS[t]) for t in tests)
+def tests_for(fan, power):
+    """The tests that this handheld can take. `fan`: this app can set any speed there. `power`: it has power
+    choices. Where it has neither, nothing at all is changed: there is only work, and a look at what happens."""
+    if fan:
+        return TESTS
+    chosen = {**{t: TESTS[t] for t in ("rest", "graphics", "load", "power", "closed")}, "heat": WATCHED_HEAT}
+    return {t: [{**s, "fan": DEVICE, "power": s["power"] if power else None} for s in stages] for t, stages in chosen.items() if power or t != "power"}
+
+
+def order(tests, fan):
+    return [t for t in ALL if t in tests or fan and t == PROFILE]
+
+
+def lasts(names, tests):
+    return sum(PROFILE_S if t == PROFILE else sum(s["seconds"] for s in tests[t]) for t in names)
 
 
 class Lab:
     def __init__(self, load):
-        self.load, self.test, self.at = load, None, 0
+        self.load, self.test, self.at, self.tests = load, None, 0, TESTS
         self.cooling = False         # a stage was too warm
 
     @property
@@ -99,7 +116,7 @@ class Lab:
 
     @property
     def stage(self):
-        return TESTS[self.test][self.at] if self.running else None
+        return self.tests[self.test][self.at] if self.running else None
 
     @property
     def own(self):
@@ -133,12 +150,12 @@ class Lab:
         past, self._seen = now - self._seen, now
         temp, watts = s.get("control_temp"), s.get("apu_w")
         for why, true in (("slept", past > LONGEST_S), ("charger", bool(s.get("ac_online")) != self.plugged), ("game", game),
-                          ("fan", fan_lost), ("unreadable", temp is None or watts is None)):
+                          ("fan", fan_lost), ("unreadable", temp is None)):
             if true:
                 return self.end(why)
         if temp >= NEVER_C:
             return self.end("hot")
-        self.rows = self.rows[-60:] + [(now, temp, watts)]
+        self.rows = self.rows[-60:] + [(now, temp, watts or 0)]
         lasted = now - self.since
         if self.cooling:
             if temp > COOL_C and lasted < COOL_S:
@@ -147,14 +164,16 @@ class Lab:
         if len(self.rows) >= STOP_S and min(r[1] for r in self.rows[-STOP_S:]) >= RUSH_C:
             self.cooling, self.since, self.load.share = True, now, 0.0
             return "next"
-        if self.target:
+        if self.target and watts is None:
+            self.load.share = min(1.0, self.target / NO_WATTS)
+        elif self.target:
             steer(self.load, self.rows, False, self.target)
         else:
             self.load.share = self.stage["share"] or 0.0
         return self._next(now) if lasted >= self.stage["seconds"] else None
 
     def _next(self, now):
-        if self.at + 1 >= len(TESTS[self.test]):
+        if self.at + 1 >= len(self.tests[self.test]):
             return self.end("finished")
         self.at, self.since, self.cooling = self.at + 1, now, False
         return "next"
@@ -165,7 +184,7 @@ class Lab:
         return reason
 
     def left(self, now):
-        return max(0, self.stage["seconds"] - (now - self.since)) + sum(s["seconds"] for s in TESTS[self.test][self.at + 1:]) if self.running else 0
+        return max(0, self.stage["seconds"] - (now - self.since)) + sum(s["seconds"] for s in self.tests[self.test][self.at + 1:]) if self.running else 0
 
 
 class Burst:
@@ -228,7 +247,7 @@ def summary(rows, columns):
             groups.append((key, []))
         groups[-1][1].append(r)
 
-    def mean(group, name, digits):
-        known = [r[at[name]] for r in group[-8:] if r[at[name]] is not None]
+    def mean(group, names, digits):
+        known = [max(v) for r in group[-8:] if (v := [r[at[n]] for n in names if r[at[n]] is not None])]
         return round(sum(known) / len(known), digits) if known else None
-    return [(*key, mean(g, "apu_w", 1), mean(g, "cpu_c", 0), mean(g, "rpm", 0), mean(g, "battery_w", 1)) for key, g in groups if key[1] != "cooling down"]
+    return [(*key, mean(g, ["apu_w"], 1), mean(g, ["cpu_c", "gpu_c"], 0), mean(g, ["rpm"], 0), mean(g, ["battery_w"], 1)) for key, g in groups if key[1] != "cooling down"]

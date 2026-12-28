@@ -13,13 +13,13 @@ import { installVersion } from "./update";
 const BUTTONS: [id: string, name: string, does: string][] = [
   ["profile", "New fan profile", "Only the new fan curve test."],
   ["rest", "Power at rest", "Finds out where the watts come from when nothing runs."],
-  ["heat", "Heat and power", "Many loads with many fan speeds. It gets warm."],
-  ["fan", "Fan", "Every fan speed, up and down, and what the Legion does by itself. It gets loud for a moment."],
+  ["heat", "Heat and power", "How warm it gets with little and much to do."],
+  ["fan", "Fan", "Every fan speed, up and down, and what the handheld does by itself. It gets loud for a moment."],
   ["graphics", "Graphics", "Draws something heavy on this page."],
 ];
 const NAMES: Record<string, string> = {
   rest: "Power at rest", profile: "New fan profile", heat: "Heat", fan: "Fan speeds", graphics: "Graphics", load: "Steady load",
-  device: "The Legion's own fan", power: "Power choices", closed: "Page closed", break: "Break",
+  device: "Its own fan", power: "Power choices", closed: "Page closed", break: "Break",
 };
 
 const CANT: Record<string, string> = {
@@ -34,7 +34,7 @@ const ENDED: Record<string, string> = {
   hot: "ended, it got too hot",
   game: "ended, a game was started",
   charger: "the charger was plugged in or pulled out",
-  interrupted: "ended, Steam or the Legion stopped",
+  interrupted: "ended, Steam or the handheld stopped",
   running: "running",
   not_ready: "skipped, it was too warm",
   error: "skipped, something went wrong",
@@ -123,7 +123,7 @@ function Running({ lab, drawn }: { lab: Lab; drawn: { current: boolean } }) {
       <div className="sl-note" style={{ marginTop: 6 }}>
         {lab.part && <div>{`Now: ${lab.part}`}</div>}
         <div>{`${watts(lab.watts)}, ${deg(lab.temp)}C, fan ${lab.rpm ?? "–"} RPM`}</div>
-        <div>{`Still ${time(lab.left_s)}. Leave this page open, and don't use or charge the Legion. The page closes and opens by itself once.`}</div>
+        <div>{`Still ${time(lab.left_s)}. Leave this page open, and don't use or charge the handheld. The page closes and opens by itself once.`}</div>
       </div>
       {/* Nothing else here moves: drawing it again and again uses power, and this measures how much. */}
       {lab.moving && (
@@ -227,6 +227,28 @@ function Numbers({ n, close }: { n: LabNumbers; close: () => void }) {
   );
 }
 
+const THANKED = "steamy-test-thanks";
+
+/** Once, when somebody opens a test version for the first time. */
+function Thanks({ close }: { close: () => void }) {
+  return (
+    <ConfirmModal bAlertDialog strTitle="Thank you for helping!" strOKButtonText="Let's go" onOK={close} onCancel={close}>
+      <div className="sl sl-scroll" style={{ fontSize: 15, lineHeight: 1.5 }}>
+        <Styles />
+        <p style={{ marginTop: 0 }}>I started this for my kids, and it has turned into something much bigger. I love how much support this project is getting. I only own a Legion Go, but I want Steamy to work just as well on your handheld. That is where you come in.</p>
+        <p><b>Please press Run everything.</b> That helps the most. It takes up to 30 minutes, and you leave the handheld alone while it runs. Then press Send report.</p>
+        <p>When you are done, press <b>Back to the normal version</b>. Your own settings come back too.</p>
+        <p>You can do it again any time and send a new report, for example after you cleaned the fan.</p>
+        <p style={{ marginBottom: 0 }}>Bryan</p>
+      </div>
+    </ConfirmModal>
+  );
+}
+
+export function openThanks() {
+  const modal: { Close: () => void } = showModal(<Thanks close={() => modal.Close()} />, window, { strTitle: "Thank you" });
+}
+
 async function openNumbers() {
   const n = await api.labNumbers();
   const modal: { Close: () => void } = showModal(<Numbers n={n} close={() => modal.Close()} />, window, { strTitle: "Numbers" });
@@ -251,6 +273,13 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
       clearInterval(timer);
     };
   }, []);
+  // Not on top of the welcome window, and not for somebody who can't use the page because of Kid Mode.
+  const thank = !state.welcome && !state.kid.locked;
+  useEffect(() => {
+    if (!thank || localStorage.getItem(THANKED)) return;
+    localStorage.setItem(THANKED, "1");
+    openThanks();
+  }, [thank]);
   const run = async (which: string, answers: LabAnswers) => {
     setNote(null);
     setAsking(null);
@@ -301,15 +330,16 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
           <>
             {note && <Note warn>{note}</Note>}
             {lab.left > 0 && button("left", `Go on where it stopped (${lab.left} left)`, () => ask("left"), "Everything before that is saved.")}
-            {button("all", "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. It saves after every part.`)}
+            {button("all", "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. This is the one that helps the most. It saves after every part.`)}
             {lab.charger && <Note>Better without the charger: then the battery measures the power too.</Note>}
-            {BUTTONS.map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}
+            {BUTTONS.filter(([id]) => lab.minutes[id]).map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}
             <Row>
               <Done lab={lab} />
             </Row>
             <Row>
               <Report />
             </Row>
+            {button("thanks", "What is this?", () => openThanks())}
             {lab.numbers > 0 && button("numbers", "Show the numbers", () => void openNumbers(), "All on one screen, for a photo.")}
             {newer && button("newer", `Get test version ${newer}`, () => void install("test"))}
             {button("back", "Back to the normal version", () => void install("stable"), "Your own settings come back too. Send the report first.")}

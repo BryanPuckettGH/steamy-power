@@ -1,7 +1,7 @@
 // The developer page: get a version that is still being tried out, and go back to the normal one.
 // Five presses on the version under "About this app" open it. Only in English, because nobody
 // comes here by accident.
-import { ConfirmModal, Focusable, showModal } from "@decky/ui";
+import { ConfirmModal, Focusable, showModal, TextField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import { FaChevronRight, FaFlask } from "react-icons/fa";
 import { api, type Results, type State } from "./api";
@@ -22,13 +22,36 @@ const NOT_SENT: Record<string, string> = {
   too_late: "The code was not typed in time. Press Send report for a new one.",
   refused: "It was refused on GitHub's page.",
   sign_in: "GitHub asks who you are again. Press Send report for a new code.",
+  slow_down: "The mailbox is busy. Wait a minute and press Send report again.",
+  full: "The mailbox is full right now. Your report stays here, please try again another day.",
   no_access: "This account may not write to the private results. Is it the right one?",
 };
+
+async function openReport() {
+  const text = await api.labReport();
+  const modal: { Close: () => void } = showModal(
+    <ConfirmModal bAlertDialog strTitle="This is what gets sent" strOKButtonText={T.close} onOK={() => modal.Close()} onCancel={() => modal.Close()}>
+      <div className="sl sl-scroll">
+        <Styles />
+        <div className="sl-note">Of the long lists, only the beginning is shown.</div>
+        {/* In pieces, so that the stick can scroll through it. */}
+        {text.split("\n").reduce<string[][]>((all, line, i) => (i % 12 ? all[all.length - 1].push(line) : all.push([line]), all), []).map((lines, i) => (
+          <Focusable key={i} onActivate={() => undefined}>
+            <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.35, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{lines.join("\n")}</pre>
+          </Focusable>
+        ))}
+      </div>
+    </ConfirmModal>,
+    window,
+    { strTitle: "Report" },
+  );
+}
 
 /** The tests that wait, and the two ways to send them. */
 export function Report() {
   const [r, setR] = useState<Results | null>(null);
   const [noWifi, setNoWifi] = useState(false);
+  const [note, setNote] = useState("");
   useEffect(() => {
     let here = true;
     const look = () => void api.resultsState().then((v) => here && setR(v), () => undefined);
@@ -55,20 +78,27 @@ export function Report() {
         </div>
       ) : (
         <div className="sl-note" style={{ marginTop: 6 }}>
-          It holds the watts, heat, fan, load and battery for each second, the busiest programs, and details about the device: model, BIOS, power limits, fan chip, battery health and Steamy's settings. No serial numbers, no account and no games. It goes to your private GitHub repo, and only when you press the button.
+          It holds the watts, heat, fan, load and battery for each second, the busiest programs, and details about the device: model, BIOS, power limits, fan chip, battery health and Steamy's settings. No serial numbers, no account and no games. It goes to a private mailbox that only I can read, and only when you press the button. - Bryan
         </div>
       )}
       {r.error && <div className="sl-note" style={{ marginTop: 8, color: "#ffa64d" }}>{NOT_SENT[r.error] ?? "It could not be sent. Press Send report again."}</div>}
       {noWifi && !r.phone && <div className="sl-note" style={{ marginTop: 8, color: "#ffa64d" }}>That did not work. Check the Wi-Fi.</div>}
       {r.phone && (
         <div style={{ marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
-          If GitHub does not work: on a phone in the same Wi-Fi, open this address in the browser and keep the file. Then add it to our chat.
+          If sending does not work: on a phone in the same Wi-Fi, open this address in the browser and keep the file. Then mail it to <b>{T.credit.mail}</b>.
           <div style={{ fontSize: 20, fontWeight: 800, margin: "6px 0", wordBreak: "break-all" }}>{`http://${r.phone}`}</div>
           {r.fetched ? "The phone has it." : "It works for 15 minutes."}
         </div>
       )}
+      {r.unsent > 0 && !r.recording && !r.code && !r.busy && (
+        <div style={{ marginTop: 10 }}>
+          <TextField label="What does not work well, or why did you want to help? (optional)" value={note} onChange={(e) => setNote(e.target.value.slice(0, 1000))} />
+          <div className="sl-note">Please leave out names and other personal details.</div>
+        </div>
+      )}
       <Focusable className="sl-buttons" flow-children="row">
-        {r.unsent > 0 && !r.recording && !r.code && <Press onPress={() => void api.sendResults()}>{r.busy ? "Sending..." : "Send report"}</Press>}
+        {r.unsent > 0 && !r.recording && !r.code && <Press onPress={() => void api.sendResults(note).then((ok) => ok && setNote(""))}>{r.busy ? "Sending..." : "Send report"}</Press>}
+        {r.unsent > 0 && !r.recording && !r.code && <Press onPress={() => void openReport()}>See what is sent</Press>}
         {run && !r.recording && !r.code && <Press on={!!r.phone} onPress={() => void api.handOut(!r.phone).then((ok) => setNoWifi(ok === false), () => setNoWifi(true))}>{r.phone ? "Stop sharing" : "Get it on my phone"}</Press>}
         {(r.signed_in || r.code) && <Press onPress={() => void api.forgetSender()}>{r.code ? "Cancel" : "Sign out of GitHub"}</Press>}
       </Focusable>

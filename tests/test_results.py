@@ -36,7 +36,11 @@ class GitHub:
 
 @pytest.fixture(autouse=True)
 def client(monkeypatch):
-    monkeypatch.setattr(results.update, "get_test", lambda path: b"Iv1.testtest\n")
+    def get(path):
+        if path == results.MAILBOX:
+            raise results.update.UpdateError("not_found")
+        return b"Iv1.testtest\n"
+    monkeypatch.setattr(results.update, "get_test", get)
 
 
 RUN = {"at": 1798467121, "ended": "finished", "version": "3.9.0-alpha.1", "sent": False, "rows": [[0, 1]]}
@@ -168,3 +172,49 @@ def test_no_name_for_the_sign_in_yet(tmp_path, monkeypatch, answer, code):
     monkeypatch.setattr(results.update, "get_test", get)
     with pytest.raises(results.SendError, match=code):
         sender(tmp_path, GitHub())[0].begin()
+
+
+def test_the_mailbox(monkeypatch):
+    def fetch(answer):
+        def get(path):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return get
+    assert results.mailbox(fetch(b"https://steamy-mailbox.somebody.workers.dev\n")) == "https://steamy-mailbox.somebody.workers.dev"
+    assert results.mailbox(fetch(b"http://evil.example")) is None and results.mailbox(fetch(results.update.UpdateError("not_found"))) is None
+    with pytest.raises(results.SendError, match="offline"):
+        results.mailbox(fetch(results.update.UpdateError("offline")))
+
+
+def test_sent_to_a_real_server():
+    import http.server
+    import threading
+    got, answers = [], [201, 429, 503, 400, 500]
+
+    class Box(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append((self.path, dict(self.headers), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self.send_response(answers[len(got) - 1])
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Box)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    results.post(address, {**RUN, "note": "loud, 23 °C"}, "Jupiter\r\nX: y")
+    path, headers, body = got[0]
+    assert path == "/report" and headers["X-Steamy-Model"] == "JupiterX: y" and headers["X-Steamy-Version"] == RUN["version"]
+    assert body["note"] == "loud, 23 °C" and "sent" not in body
+    for code in ("slow_down", "full", "failed", "offline"):
+        with pytest.raises(results.SendError, match=code):
+            results.post(address, RUN, "x")
+    server.shutdown()
+
+
+def test_too_long_for_the_mailbox():
+    run = {**RUN, "numbers": ["x" * 1000] * 1000, "programs": ["x" * 1000] * 1000, "bursts": [1]}
+    assert set(json.loads(results.packed(run))) == set(run) - {"sent", "numbers"}
+    assert results.readable({"sent": False, "a": {"b": 1}, "rows": [[n, 1] for n in range(100)], "note": "loud"}).splitlines() == [
+        "note: loud", "rows:", *(f"  [{n}, 1]" for n in range(6)), "  ... and 94 more like these", "a:", "  b: 1"]

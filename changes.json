@@ -1,5 +1,14 @@
 [
   {
+    "version": "3.9.0-alpha.4",
+    "date": "2026-12-28",
+    "changes": [
+      "The tests now also run on other handhelds, Steam Deck included. There they only do what can be undone, and the fan is watched, not steered.",
+      "A box to write down what does not work well, and a look at the whole report before it is sent.",
+      "What to do: press Run everything, leave the handheld alone until it is done, then press Send report."
+    ]
+  },
+  {
     "version": "3.9.0-alpha.3",
     "date": "2026-12-28",
     "changes": [
