@@ -42,6 +42,7 @@ TUG_LIMIT = 6         # corrections within a minute before we stop insisting
 MAX_LOOP_ERRORS = 5
 QUIET_RPM = 4500
 WAKE_LOG_S = 180      # how long the fan is followed closely after waking up
+MEASURED = "go1"      # the owner of this app has this one, and measured it from top to bottom
 COUNT_FIRST_S, COUNT_AGAIN_S = 60, 3600       # when model and version are counted, and how often that is tried without internet
 SETTLED_S = 60        # after a start or a wake-up SteamOS still sets modes by itself
 GAME_SETTLED_S = 15   # the same after a game starts or stops, or the charger changes
@@ -208,8 +209,8 @@ class Plugin:
         self.tune, self._tune_work = fantune.FanTune(batterytest.Load()), 0
         self.recorder = results.Recorder(self.sys, os.path.join(RUNTIME, "last-test.json"))
         self.cleaned = cleaned.Cleaned(os.path.join(RUNTIME, "before-cleaning.json"), self.recorder.runs)
-        self.sender = results.Sender(os.path.join(RUNTIME, "results-key.json"))
-        self.sending, self.send_error = None, None
+        self.sending, self.send_error, self._send_at = None, None, 0
+        self.agreed = False                     # the results may go out by themselves
         self.lab = lab.Lab(self.tune.load)
         self.todo, self.done = deque(), []      # tests that are still to come, and how those before ended
         self._doing = False                     # the fan profile test runs as one of them
@@ -570,6 +571,7 @@ class Plugin:
                 await self._watch_tune(now, s)
                 await self._watch_lab(now, s)
                 self._record(now, s)
+                self._watch_sending(now)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
                 self._watch_noise(now, temp, s)
@@ -1054,6 +1056,8 @@ class Plugin:
         return round(fantune.mean(seen), 1) if seen else None
 
     def _record(self, now, s):
+        if not (update.is_test(own_version()) or self.agreed and (self._testing() or self.recorder.on)):
+            return              # only what somebody agreed to. Looking at every program costs watts too
         try:
             part = self.tune.view(now)["part"] if self.tune.running else None
             what = {"page": self._page if now - self._page_at < 3 else 0, "work": round(self.lab.load.share, 3)}
@@ -1079,7 +1083,12 @@ class Plugin:
             self.recorder.keep({
                 "version": own_version(), "ended": "running" if not over else self.done[-1]["ended"] if self.done else self.tune.last,
                 "tests": list(self.done), "left": self._tests_left(), "bursts": self.burst.found, "graphics": self.drawn, "report": facts,
-                "events": self._events()[-200:], "answers": self.answers}, over)
+                "events": self._events()[-200:], "answers": self.answers, "agreed": self.agreed,
+                "complete": over and not any(d["ended"] in lab.STOPS for d in self.done)}, over)
+            if over:
+                if self.agreed:
+                    self._send_at = 0
+                await decky.emit("diagnostic", "finished" if self.recorder.last["complete"] else self.recorder.last["ended"])
             if over and self.cleaned.add(self.recorder.last):
                 self._compare_last()
         except Exception:
@@ -1218,14 +1227,15 @@ class Plugin:
             await decky.emit("lab_page", True)
 
     @setting
-    async def run_tests(self, which, given):
+    async def run_tests(self, which, given, agreed=False):
         """"started", or why not. `which`: one of lab.BUTTONS, or "left" for those that did not get their turn.
-        `given`: the answers about the room, the fan and so on."""
+        `given`: the answers about the room, the fan and so on. `agreed`: they were told that the results are sent
+        at the end, and by whom they can be read."""
         before = (self.recorder.last or {}).get("left") or []
         stages, can = self._lab_tests()
         tests = [t for t in (before if which == "left" else lab.BUTTONS.get(which, ())) if t in can]
         answers = lab.answers(given)
-        if not tests or answers is None or not update.is_test(own_version()) or self.sensors.get("control_temp") is None:
+        if not tests or answers is None or self.sensors.get("control_temp") is None:
             return "unavailable"
         if self._diagnosing() or self.bt.state or self.measuring or self._testing() or self.recorder.on or self._keeping:
             return "busy"
@@ -1233,7 +1243,7 @@ class Plugin:
         no = next((k for k in ("battery", "game") if not ready[k]), None)
         if no:
             return no
-        if which == "all" and not self.sensors["ac_online"] and (self.sensors["battery_pct"] or 0) < lab.ALL_BATTERY:
+        if which in ("all", "diagnostic") and not self.sensors["ac_online"] and (self.sensors["battery_pct"] or 0) < lab.ALL_BATTERY:
             return "battery_all"
         try:
             more = await asyncio.to_thread(lab.details, self.sys, decky.DECKY_USER_HOME)
@@ -1242,8 +1252,8 @@ class Plugin:
             more = None
         self._facts = {**await self._report_data(), "more about it": more}
         self._off_at, self._break_since, self._doing = None, None, False
-        self.answers, self.lab.tests = answers, stages
-        self.plan = set(tests) if which == "all" else {*tests, *before}
+        self.answers, self.lab.tests, self.agreed = answers, stages, agreed is True
+        self.plan = set(tests) if which in ("all", "diagnostic") else {*tests, *before}
         self.done, self.todo, self._tries, self.burst.found, self.drawn = [], deque(tests), {}, [], []
         self._saved_at, self._saved = time.monotonic(), 0
         await decky.emit("lab", "started")
@@ -1263,7 +1273,7 @@ class Plugin:
         left = self.lab.left(now) if self.lab.running else (1 - view["done"]) * lab.PROFILE_S if self.tune.running else 0
         last = self.recorder.last or {}
         stages, can = self._lab_tests()
-        minutes = {b: math.ceil(lab.lasts(names, stages) / 60) + (3 if b == "all" else 0) for b, t in lab.BUTTONS.items() if (names := [n for n in t if n in can])}
+        minutes = {b: math.ceil(lab.lasts(names, stages) / 60) + (3 if b in ("all", "diagnostic") else 0) for b, t in lab.BUTTONS.items() if (names := [n for n in t if n in can])}
         return {"testing": self._testing(), "finishing": self.recorder.on or self._keeping,
                 "test": self.lab.test if self.lab.running else lab.PROFILE if self.tune.running else None,
                 "part": self.lab.part if self.lab.running else view["part"], "moving": bool(self.lab.shows("moving")), "draw": self.lab.shows("draw") or 0,
@@ -1279,7 +1289,7 @@ class Plugin:
 
     async def lab_report(self):
         """What Send report sends, to read. Long lists are cut."""
-        run = (self.recorder.unsent() or [None])[-1]
+        run = (self.recorder.unsent() or self.recorder.runs or [None])[-1]
         return results.readable(run) if run else ""
 
     @setting
@@ -1297,39 +1307,46 @@ class Plugin:
 
     async def results_state(self):
         run = self.recorder.last
-        return {"run": run and {"at": run["at"], "sent": run["sent"]}, "unsent": len(self.recorder.unsent()), "recording": self.recorder.on,
-                "signed_in": self.sender.key is not None, "code": self.sender.code, "busy": bool(self.sending and not self.sending.done()), "error": self.send_error,
+        return {"run": run and {"at": run["at"], "sent": run["sent"], "agreed": bool(run.get("agreed")), "complete": bool(run.get("complete")), "ended": run["ended"]},
+                "unsent": len(self._mine()), "recording": self.recorder.on, "busy": bool(self.sending and not self.sending.done()), "error": self.send_error,
                 "phone": self.handout.url, "fetched": self.handout.fetched}
+
+    def _mine(self):
+        """What Send report sends. In the normal version nothing that a test version left behind."""
+        return [r for r in self.recorder.unsent() if r.get("agreed") or update.is_test(own_version())]
 
     @setting
     async def send_results(self, note=""):
-        """Somebody pressed Send report. The first time GitHub has to be told who that is: then the page
-        shows a code, and it goes on by itself once that was typed there."""
-        if not self.recorder.unsent() or self.sending and not self.sending.done():
+        """Somebody pressed Send report."""
+        mine = self._mine()
+        if not mine or self.sending and not self.sending.done():
             return False
         if isinstance(note, str) and note.strip():
-            self.recorder.unsent()[-1]["note"] = note.strip()[:results.NOTE]
+            mine[-1]["note"] = note.strip()[:results.NOTE]
             self.recorder.save()
-        self.send_error = None
-        self.sending = asyncio.get_running_loop().create_task(self._send_results())
+        self._send(mine)
         return True
 
-    async def _send_results(self):
+    def _send(self, runs):
+        self.send_error = None
+        self.sending = asyncio.get_running_loop().create_task(self._send_results(runs))
+
+    def _watch_sending(self, now):
+        """A finished diagnostic goes out by itself, and again later when there was no internet."""
+        if now < self._send_at or self._testing() or self.recorder.on or self._keeping or self.sending and not self.sending.done():
+            return
+        ready = self.recorder.ready()
+        if ready:
+            self._send_at = now + results.AGAIN_S
+            self._send(ready)
+
+    async def _send_results(self, runs):
         try:
-            address = await asyncio.to_thread(results.mailbox)
-            if address is None and self.sender.key is None:
-                await asyncio.to_thread(self.sender.begin)
-                wait = self.sender._wait
-                while wait is not None:
-                    await asyncio.sleep(wait)
-                    wait = await asyncio.to_thread(self.sender.poll)
-            for run in self.recorder.unsent():
+            address = await asyncio.to_thread(results.mailbox, update.get_test if update.is_test(own_version()) else update.get)
+            for run in runs:
                 for wait in (5, 15, 40, None):      # the Wi-Fi may only just be back
                     try:
-                        if address:
-                            await asyncio.to_thread(results.post, address, run, self.info["model"])
-                        else:
-                            await asyncio.to_thread(self.sender.send, run)
+                        await asyncio.to_thread(results.post, address, run, self.info["model"])
                         break
                     except results.SendError as e:
                         if str(e) not in ("offline", "slow_down") or wait is None:
@@ -1340,19 +1357,13 @@ class Plugin:
             self._event("results", now="sent")
         except results.SendError as e:
             self.send_error = str(e)
+            if str(e) not in ("offline", "slow_down"):
+                self._send_at = time.monotonic() + results.LATER_S
             self._event("results", now="failed", why=str(e))
         except (OSError, KeyError, TypeError, ValueError) as e:
             self.send_error = "failed"
             decky.logger.exception("sending results failed")
             self._event("results", now="failed", why=type(e).__name__)
-
-    @setting
-    async def forget_sender(self):
-        if self.sending:
-            self.sending.cancel()
-        self.sender.forget()
-        self.send_error = None
-        return True
 
     async def _watch_tune(self, now, s):
         if not self.tune.running:
@@ -1377,7 +1388,10 @@ class Plugin:
 
     @setting
     async def start_fan_tune(self):
-        return await self._start_tune()
+        said = await self._start_tune()
+        if said == "started":
+            self.agreed = False         # that was for the diagnostic
+        return said
 
     async def _start_tune(self, anyway=False):
         """"started", or why not. `anyway`: also when something else uses power, to find out what."""
@@ -1971,7 +1985,7 @@ class Plugin:
                        "split": source in SOURCES and all(sets[k] for k in SOURCES)},
             "kid": self.kid.view(),
             # The sister app: None when it is not installed, else whether it is on.
-            "developer": self.settings["developer"], "is_test": update.is_test(own_version()),
+            "diagnostic": self._diagnostic(), "developer": self.settings["developer"], "is_test": update.is_test(own_version()),
             "others": there, "out": self.out, "sister": there["glowy"],      # older pages only know the second one
             "saving": {"on": self.saving, "stopped": self.saving_stopped,
                        "waiting": self.saver.waiting(self._extras())},
@@ -2186,6 +2200,22 @@ class Plugin:
     async def welcomed(self):
         """The welcome window was read, and comes back only on another handheld."""
         self.settings["welcomed"] = self._own_name()
+        if self.device["id"] == MEASURED:       # nothing to ask, and for somebody new it is no news either
+            self.settings["invited"] = self._own_name()
+        self._save()
+        return True
+
+    def _diagnostic(self):
+        """`invite`: the window about it was not shown yet. Only on handhelds this app knows by name."""
+        now, last = time.monotonic(), self.recorder.last or {}
+        left = self.lab.left(now) if self.lab.running else (1 - self.tune.view(now)["done"]) * lab.PROFILE_S if self.tune.running else 0
+        return {"invite": self.supported and self.settings["invited"] != self._own_name(), "measured": self.device["id"] == MEASURED,
+                "running": self._testing(), "left_s": round(left + lab.lasts(self.todo, self.lab.tests)) if self._testing() else 0,
+                "sent": bool(last.get("sent") and last.get("agreed"))}
+
+    async def invited(self):
+        """The window was seen. It never comes twice on the same handheld."""
+        self.settings["invited"] = self._own_name()
         self._save()
         return True
 
@@ -2441,7 +2471,7 @@ class Plugin:
         await self._stop_diagnosis()
         before = self.now
         # Whether the fan needs Custom mode was found out on the other device, if it was another one.
-        own = {k: self.settings[k] for k in ("handheld", "welcomed", "fan_proof", "counted", "counted_version", "tuned", "tuned_on", "developer")}
+        own = {k: self.settings[k] for k in ("handheld", "invited", "welcomed", "fan_proof", "counted", "counted_version", "tuned", "tuned_on", "developer")}
         self.settings = {**cfg.clean(found), "fan_needs_custom": bool(own["fan_proof"] and own["fan_proof"]["custom"]),
                          "charge_once": False, **own}
         self.saving_stopped = False

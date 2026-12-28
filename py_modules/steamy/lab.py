@@ -75,7 +75,8 @@ PROFILE = "profile"          # the fan profile test, see fantune.py
 PROFILE_S = 330              # about
 ALL = ("rest", PROFILE, "heat", "fan", "graphics", "load", "device", "power", "closed")      # the most important ones first
 ORDER = (*ALL, "limits")
-BUTTONS = {"all": ALL, "short": ("limits", "rest", "graphics"), "rest": ("rest", "closed"), "fan": ("fan", "device"), "heat": ("heat", "load", "power"), "graphics": ("graphics",),
+DIAGNOSTIC = tuple(t for t in ALL if t != "closed")      # in a window of its own, so there is no page to close
+BUTTONS = {"all": ALL, "diagnostic": DIAGNOSTIC, "short": ("limits", "rest", "graphics"), "rest": ("rest", "closed"), "fan": ("fan", "device"), "heat": ("heat", "load", "power"), "graphics": ("graphics",),
            PROFILE: (PROFILE,)}
 NO_WATTS = 25.0              # where no sensor tells the watts, all work counts as this many
 ALL_BATTERY = 40             # percent for all of them without the charger

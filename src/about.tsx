@@ -95,6 +95,7 @@ function AboutModal({ state, closeModal, close }: { state: State; closeModal?: (
         <div className="sl-note" style={{ margin: "10px 0" }}>
           <div>{A.contact} <b style={{ color: "#fff" }}>{T.credit.mail}</b></div>
           <div style={{ marginTop: 8 }}>{A.count}</div>
+          <div style={{ marginTop: 8 }}>{A.diagnostic}</div>
           {state.is_test && <div style={{ marginTop: 8 }}>This is a test version. When you press Send report, and only then, it also sends the recording of your tests, your answers and what you wrote, to a private mailbox that only I can read.</div>}
         </div>
         <CoffeeCard wide before={leave} />

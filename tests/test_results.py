@@ -1,9 +1,7 @@
-"""The recording of a test, and sending it with a pretend GitHub."""
+"""The recording of a test, and sending it to a pretend mailbox."""
 
 import asyncio
-import base64
 import json
-import os
 
 import pytest
 from test_fantune import Heat
@@ -13,121 +11,121 @@ import main
 from steamy import results
 
 
-class GitHub:
-    """Answers as the documentation says."""
-
-    def __init__(self, *polls, put=201, expires=28800):
-        self.polls, self.put, self.expires, self.seen = list(polls), put, expires, []
-
-    def tokens(self, name):
-        return {"access_token": name, "refresh_token": f"{name}-next", "expires_in": self.expires}
-
-    def __call__(self, method, url, data=None, key=None):
-        self.seen.append((method, url, data, key))
-        if url.endswith("/device/code"):
-            return 200, {"device_code": "d", "user_code": "WDJB-MJHT", "interval": 5, "expires_in": 900}
-        if url.endswith("/access_token"):
-            if data["grant_type"] == "refresh_token":
-                return (200, self.tokens("second")) if data["refresh_token"] == "first-next" else (200, {"error": "bad_refresh_token"})
-            error = self.polls.pop(0) if self.polls else None
-            return 200, {"error": error} if error else self.tokens("first")
-        return self.put, {}
-
-
-@pytest.fixture(autouse=True)
-def client(monkeypatch):
-    def get(path):
-        if path == results.MAILBOX:
-            raise results.update.UpdateError("not_found")
-        return b"Iv1.testtest\n"
-    monkeypatch.setattr(results.update, "get_test", get)
-
-
 RUN = {"at": 1798467121, "ended": "finished", "version": "3.9.0-alpha.1", "sent": False, "rows": [[0, 1]]}
 
 
-def sender(tmp_path, github, now=(1000.0,)):
-    now = list(now)
-    s = results.Sender(str(tmp_path / "key.json"), github, lambda: now[0])
-    return s, now
+async def settle(h, task):
+    for _ in range(60):
+        if task.done():
+            return
+        waiting, h.w.waiting = h.w.waiting, []
+        for f in waiting:
+            if not f.done():
+                f.set_result(None)
+        await asyncio.sleep(0.01)
+    raise AssertionError("still sending")
 
 
-def test_sign_in_once_then_send(tmp_path):
-    github = GitHub("authorization_pending", "slow_down")
-    s, now = sender(tmp_path, github)
-    with pytest.raises(results.SendError, match="sign_in"):
-        s.send(RUN)
-    s.begin()
-    assert s.code == "WDJB-MJHT" and [s.poll(), s.poll(), s.poll()] == [5, 10, None] and s.code is None
-    assert os.stat(s.path).st_mode & 0o777 == 0o600
-    s, now = sender(tmp_path, github)        # after a restart
-    s.send(RUN)
-    method, url, data, key = github.seen[-1]
-    assert method == "PUT" and key == "first" and url.startswith("https://api.github.com/repos/BryanPuckettGH/steamy-results/contents/runs/2026-")
-    assert json.loads(base64.b64decode(data["content"])) == {k: v for k, v in RUN.items() if k != "sent"}
-    now[0] += 9 * 3600
-    s.send(RUN)
-    assert github.seen[-1][3] == "second"
-    now[0] += 9 * 3600
-    with pytest.raises(results.SendError, match="sign_in"):
-        s.send(RUN)
-    assert s.key is None and not os.path.exists(s.path)
+def mailbox(monkeypatch, *errors):
+    """Reports that arrived. `errors`: what goes wrong before that."""
+    got, errors = [], list(errors)
+
+    def post(address, run, model):
+        if errors:
+            raise results.SendError(errors.pop(0))
+        got.append((address, json.loads(results.packed(run)), model))
+    monkeypatch.setattr(results, "post", post)
+    for name in ("get", "get_test"):
+        monkeypatch.setattr(results.update, name, lambda path, name=name: f"https://{name.replace('_', '-')}.example.workers.dev".encode())
+    return got
 
 
-@pytest.mark.parametrize("error, code", [("access_denied", "refused"), ("expired_token", "too_late"), ("device_flow_disabled", "no_code")])
-def test_no_sign_in(tmp_path, error, code):
-    s, _ = sender(tmp_path, GitHub(error))
-    s.begin()
-    with pytest.raises(results.SendError, match=code):
-        s.poll()
-    assert s.code is None and s.key is None
-
-
-@pytest.mark.parametrize("status, code", [(401, "sign_in"), (404, "no_access"), (403, "no_access"), (500, "offline"), (400, "failed"), (422, None)])
-def test_what_github_says(tmp_path, status, code):
-    s, _ = sender(tmp_path, GitHub(put=status))
-    s.begin()
-    s.poll()
-    if code is None:
-        return s.send(RUN)
-    with pytest.raises(results.SendError, match=code):
-        s.send(RUN)
-
-
-def test_a_whole_run_is_recorded_and_sent(tmp_path, monkeypatch):
+def test_a_test_version_sends_only_when_asked(tmp_path, monkeypatch):
     async def go():
-        h = Heat(tmp_path, monkeypatch)
-        github = GitHub()
+        monkeypatch.setattr(main, "own_version", lambda: "3.9.0-alpha.99")
+        h, got = Heat(tmp_path, monkeypatch), mailbox(monkeypatch, *["offline"] * 4)
         p = await h.begin()
-        p.sender.ask = github
         h.w.process(4242, 1, "busy thing")
-        assert (await p.results_state())["recording"] is False or p.recorder.on
         await h.run(700, True)
         await h.w.run(15)
         state = await p.results_state()
-        assert state["unsent"] == 1 and not state["run"]["sent"] and not state["recording"]
+        assert state["unsent"] == 1 and not state["run"]["sent"] and not state["recording"] and not got
         run = p.recorder.last
         parts = [r[2] for r in run["rows"]]
         assert parts[0] is None and parts[-1] is None and {"rest", "light", "medium", "heavy"} <= set(parts)
         assert run["rows"][0][0] < 0 and all(len(r) == len(results.COLUMNS) for r in run["rows"]) and run["ended"] == "finished"
         assert len(json.dumps(run)) < 200_000
-        assert await p.send_results()
-        for _ in range(60):
-            if p.sending.done():
-                break
-            waiting, h.w.waiting = h.w.waiting, []
-            for f in waiting:
-                if not f.done():
-                    f.set_result(None)
-            await asyncio.sleep(0.01)
+        assert await p.send_results("loud")
+        await settle(h, p.sending)
+        assert (await p.results_state())["error"] == "offline" and not got
+        assert await p.send_results("")
+        await settle(h, p.sending)
         state = await p.results_state()
-        assert state["run"]["sent"] and not state["unsent"] and state["signed_in"] and state["error"] is None
-        assert json.loads(base64.b64decode(github.seen[-1][2]["content"]))["ended"] == "finished"
-        assert await p.forget_sender() and not (await p.results_state())["signed_in"]
+        assert state["run"]["sent"] and not state["unsent"] and state["error"] is None
+        assert got[0][0] == "https://get-test.example.workers.dev" and got[0][1]["ended"] == "finished"
         monkeypatch.setattr(p.kid, "locked", lambda: True)
         assert await p.send_results() is False
         await p._unload()
     asyncio.run(go())
+
+
+def test_daily_use_is_not_recorded(tmp_path, monkeypatch):
+    async def go():
+        h, got = Heat(tmp_path, monkeypatch), mailbox(monkeypatch)
+        p = await h.begin()
+        await h.run(700, True)       # the owner's own fan profile
+        await h.w.run(15)
+        state = await p.results_state()
+        assert state["run"] is None and not state["unsent"] and await p.send_results("") is False and not got
+        p.agreed = True              # to a diagnostic before it
+
+        async def started():
+            return "started"
+        monkeypatch.setattr(p, "_start_tune", started)
+        assert await p.start_fan_tune() == "started" and not p.agreed
+        await p._unload()
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("runs, sent", [
+    ([(True, True)], [0]), ([(True, False)], []), ([(False, True)], []),
+    ([(True, False), (True, True)], [0, 1]),        # stopped, and gone on later
+    ([(False, True), (True, True)], [1]),        # what a test version left behind waits for its button
+])
+def test_what_goes_out_by_itself(tmp_path, runs, sent):
+    r = results.Recorder(main.hw.Sys(str(tmp_path), log=print), str(tmp_path / "x.json"))
+    r.runs = [{**RUN, "at": n, "agreed": agreed, "complete": complete} for n, (agreed, complete) in enumerate(runs)]
+    assert [x["at"] for x in r.ready()] == sent
+
+
+def test_sending_by_itself_tries_again(tmp_path, monkeypatch):
+    async def go():
+        h, got = Heat(tmp_path, monkeypatch), mailbox(monkeypatch, *["offline"] * 4, "full")
+        p = await h.w.start()
+        p.recorder.runs = [{**RUN, "agreed": True, "complete": True}]
+        seen = []
+        now = [main.time.monotonic()]
+        for wait in (1, 60, results.AGAIN_S, results.AGAIN_S, results.LATER_S):
+            now[0] += wait
+            before = p.sending
+            p._watch_sending(now[0])
+            if p.sending is not before:
+                await settle(h, p.sending)
+            seen.append((p.sending is not before, len(got)))
+        assert [n for _, n in seen] == [0, 0, 0, 0, 1] and [s for s, _ in seen] == [True, False, True, False, True]
+        p._watch_sending(now[0] + 10 * results.LATER_S)
+        await settle(h, p.sending)
+        assert len(got) == 1 and got[0][0] == "https://get.example.workers.dev" and (await p.get_state(None))["diagnostic"]["sent"]
+        await p._unload()
+    asyncio.run(go())
+
+
+def test_what_was_sent_gets_small(tmp_path):
+    path = str(tmp_path / "x.json")
+    with open(path, "w") as f:
+        json.dump([{**RUN, "sent": True, "agreed": True}, {**RUN, "sent": True}], f)
+    r = results.Recorder(main.hw.Sys(str(tmp_path), log=print), path)
+    assert ["rows" in x for x in r.runs] == [False, True]
 
 
 def test_the_busiest_programs(tmp_path):
@@ -163,17 +161,6 @@ def test_every_test_is_kept_until_it_is_sent(tmp_path):
     assert len(r.runs) == 1
 
 
-@pytest.mark.parametrize("answer, code", [(results.update.UpdateError("not_found"), "not_set_up"), (results.update.UpdateError("offline"), "offline"), (b"<html>", "not_set_up")])
-def test_no_name_for_the_sign_in_yet(tmp_path, monkeypatch, answer, code):
-    def get(path):
-        if isinstance(answer, bytes):
-            return answer
-        raise answer
-    monkeypatch.setattr(results.update, "get_test", get)
-    with pytest.raises(results.SendError, match=code):
-        sender(tmp_path, GitHub())[0].begin()
-
-
 def test_the_mailbox(monkeypatch):
     def fetch(answer):
         def get(path):
@@ -182,9 +169,9 @@ def test_the_mailbox(monkeypatch):
             return answer
         return get
     assert results.mailbox(fetch(b"https://steamy-mailbox.somebody.workers.dev\n")) == "https://steamy-mailbox.somebody.workers.dev"
-    assert results.mailbox(fetch(b"http://evil.example")) is None and results.mailbox(fetch(results.update.UpdateError("not_found"))) is None
-    with pytest.raises(results.SendError, match="offline"):
-        results.mailbox(fetch(results.update.UpdateError("offline")))
+    for answer, code in ((b"http://evil.example", "not_set_up"), (results.update.UpdateError("not_found"), "not_set_up"), (results.update.UpdateError("offline"), "offline")):
+        with pytest.raises(results.SendError, match=code):
+            results.mailbox(fetch(answer))
 
 
 def test_sent_to_a_real_server():

@@ -121,6 +121,10 @@ New, and still being tried out. On a Steam Deck, a Legion Go 2 or a Legion Go S 
 
 It takes 1 or 2 minutes. No test, no change: until it has passed, the fan stays with the maker. What each way does is in [docs/HANDHELDS.md](docs/HANDHELDS.md#the-fan-test).
 
+### The full diagnostic
+
+The person behind this app only owns a Legion Go, so the settings for every other handheld are based on what others wrote about it. After the update to 3.9.999, Steamy asks once whether you want to help: **Help**, then **Run the full diagnostic**. Answer three questions, put the handheld down, and leave it alone for about 20 to 35 minutes. It measures how warm your handheld gets, what its fan does and how much power it uses, and sends the result. What is sent, and to whom, is under [Privacy](#privacy). You can stop it at any time, and your settings come back.
+
 ### And also
 
 - **Temperatures, fan speed and watts** in one look, with a history for this session.
@@ -140,7 +144,8 @@ It takes 1 or 2 minutes. No test, no change: until it has passed, the fan stays 
 
 ## Privacy
 
-- **Two things are sent, once per installation and once after each update:** the model of your handheld and the version of the app, for example "Legion Go, 3.7.0". That shows which handhelds to work on first. The app fetches a tiny file from GitHub that is named after them, and GitHub counts how often. No name, no account and no serial number is sent. The code is in [counter.py](py_modules/steamy/counter.py).
+- **Two things are sent by themselves, once per installation and once after each update:** the model of your handheld and the version of the app, for example "Legion Go, 3.7.0". That shows which handhelds to work on first. The app fetches a tiny file from GitHub that is named after them, and GitHub counts how often. No name, no account and no serial number is sent. The code is in [counter.py](py_modules/steamy/counter.py).
+- **The full diagnostic** is only sent if you start it. It runs all tests once (about 20 to 35 minutes) and then sends the result by itself, which the window says before you press Start: fan, heat, power and battery for each second, the busiest programs, your answers about the room and the fan, and technical details such as model, BIOS and Steamy's settings. No name, no account, no games and no serial number. It goes to a private mailbox on Cloudflare that only Bryan can read. The code is in [results.py](py_modules/steamy/results.py).
 - **Reports** hold no names, games or serial numbers, and are only sent when you do it.
 
 ## Fan too loud?

@@ -2,13 +2,15 @@
 // Only in English, like the developer page.
 import { ButtonItem, ConfirmModal, Focusable, Navigation, PanelSection, QuickAccessTab, showModal, SliderField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
+import { FaEllipsisH, FaFlask } from "react-icons/fa";
 import { staysOn } from "./awake";
 import { api, type Cleaned, type Lab, type LabAnswers, type LabNumbers, type State } from "./api";
 import { Guard, LOCKED, Report, why } from "./developer";
+import { Heavy } from "./heavy";
 import { KidBanner } from "./kid";
 import { T } from "./strings";
 import { Styles } from "./styles";
-import { deg, Note, Press, Row, VerdictBox, watts, type Act } from "./ui";
+import { deg, Note, Press, Row, Section, VerdictBox, watts, type Act } from "./ui";
 import { installVersion, SendOnly } from "./update";
 
 const BUTTONS: [id: string, name: string, does: string][] = [
@@ -57,78 +59,6 @@ const NO_INSTALL = "Decky did not start the installation. Nothing was changed. P
 const isNewer = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true }) > 0;
 
 const time = (s: number) => (s < 60 ? "less than a minute" : `about ${Math.round(s / 60)} min`);
-
-const SHADER = `precision highp float;
-uniform float t; uniform int n;
-void main() {
-  vec2 p = gl_FragCoord.xy / 256.0 - 1.0; float a = t;
-  for (int i = 0; i < 4000; i++) { if (i >= n) break; p = abs(fract(p * 1.3 + sin(a + p.yx)) - 0.5); a += p.x * 0.01; }
-  gl_FragColor = vec4(p.x + 0.4, p.y, 0.6 - p.x, 1.0);
-}`;
-/** Milliseconds a picture may take: the rest of the screen, and Stop, have to go on working. */
-const LIGHT_MS = 5, HEAVY_MS = 24;
-
-/** Work for the graphics. It gets harder until a picture takes long enough, and never harder than that. */
-function Heavy({ level, drawn }: { level: number; drawn: { current: boolean } }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [no, setNo] = useState(false);
-  // The same picture goes on when it gets heavier. A canvas gives its drawing context only once: after it was
-  // given back, everything asked of it is null, and that took the whole page down on a real Legion Go.
-  const wanted = useRef(level);
-  wanted.current = level;
-  useEffect(() => {
-    try {
-      return start();
-    } catch (e) {
-      console.error("Steamy Power: the graphics test could not draw", e);
-      setNo(true);
-    }
-  }, []);
-  const start = () => {
-    const gl = canvas.current?.getContext("webgl", { powerPreference: "high-performance" });
-    const program = gl?.createProgram();
-    if (!gl || !program) return setNo(true);
-    for (const [kind, text] of [[gl.VERTEX_SHADER, "attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }"], [gl.FRAGMENT_SHADER, SHADER]] as const) {
-      const shader = gl.createShader(kind);
-      if (!shader) return setNo(true);
-      gl.shaderSource(shader, text);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return setNo(true);
-    gl.useProgram(program);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const corner = gl.getAttribLocation(program, "a");
-    gl.enableVertexAttribArray(corner);
-    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
-    const pixel = new Uint8Array(4);
-    let work = 20, frame = 0;
-    const draw = (now: number) => {
-      if (gl.isContextLost()) {
-        drawn.current = false;
-        return setNo(true);
-      }
-      const began = performance.now();
-      gl.uniform1f(gl.getUniformLocation(program, "t"), now / 1000);
-      gl.uniform1i(gl.getUniformLocation(program, "n"), Math.round(work));
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);      // waits until it is really drawn
-      const took = performance.now() - began, goal = wanted.current > 1 ? HEAVY_MS : LIGHT_MS;
-      work = Math.max(5, Math.min(4000, work * Math.max(0.5, Math.min(1.2, goal / Math.max(1, took)))));
-      drawn.current = true;
-      frame = requestAnimationFrame(draw);
-    };
-    frame = requestAnimationFrame(draw);
-    return () => {
-      cancelAnimationFrame(frame);
-      drawn.current = false;
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
-    };
-  };
-  return no ? <div className="sl-note">This page can't draw it.</div> : <canvas ref={canvas} width={512} height={512} style={{ width: "100%", height: 120, marginTop: 10, borderRadius: 8 }} />;
-}
 
 /** The page closes for one test and comes back after it. */
 export function showPage(open: boolean) {
@@ -404,7 +334,7 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
   const run = async (which: string, answers: LabAnswers) => {
     setNote(null);
     setAsking(null);
-    const said = await api.runTests(which, answers).catch(() => "failed");
+    const said = await api.runTests(which, answers, false).catch(() => "failed");
     if (said !== "started") setNote(said === false ? LOCKED : CANT[said] ?? "It could not start. Press again.");
     await look();
   };
@@ -473,8 +403,8 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
         ) : (
           <>
             {note && <Note warn>{note}</Note>}
-            {button("newer", "Check for updates", () => void check(), moving?.[0] === "test" ? moving[1] : newer ? `Test version ${newer} is out. Press to get it.` : "Gets the newest test version, if there is a newer one.")}
-            {/* Somebody who comes back after half an hour should not have to look for it. */}
+            {/* The biggest button comes first: the rest of a run, sending it, or a new one. */}
+            {lab.left > 0 && button("left", `Go on where it stopped (${lab.left} left)`, () => ask("left"), "Everything before that is saved.")}
             {lab.numbers > 0 && (
               <Row>
                 <Guard instead={<SendOnly />}>
@@ -482,31 +412,34 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
                 </Guard>
               </Row>
             )}
-            {lab.left > 0 && button("left", `Go on where it stopped (${lab.left} left)`, () => ask("left"), "Everything before that is saved.")}
-            {lab.minutes.short && lab.numbers > 0 && button("short", "Short extra run", () => ask("short"), `About ${lab.minutes.short} minutes, after Run everything. Pull the charger out first. It checks whether the power choices really hold their watts, and does the graphics again.`)}
-            {button("all", "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. This is the one that helps the most. Close your game first. The battery should be at 40% or more.`)}
-            {lab.charger && <Note>Best is without the charger, because then the battery measures the power too. If the battery is low, leave it in.</Note>}
-            {BUTTONS.filter(([id]) => lab.minutes[id]).map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}
-            <Row>
-              <Guard>
-                <Done lab={lab} />
-              </Guard>
-            </Row>
-            <Row>
-              <Guard>
-                <Cleaning lab={lab} again={() => ask("all", true)} mark={(yes) => void api.markCleaned(yes).then(look, look)} />
-              </Guard>
-            </Row>
-            {lab.numbers === 0 && (
+            {button("all", lab.numbers > 0 ? "Run everything again" : "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. Close your game first. ${lab.charger ? "Best is without the charger, with at least 40% battery." : "The battery should be at 40% or more."}`)}
+            {button("newer", "Check for updates", () => void check(), moving?.[0] === "test" ? moving[1] : newer ? `Test version ${newer} is out. Press to get it.` : `You have ${state.version}.`)}
+            <Section id="lab_single" icon={<FaFlask />} title="One test only">
+              {lab.minutes.short && lab.numbers > 0 && button("short", "Short extra run", () => ask("short"), `About ${lab.minutes.short} min. Pull the charger out first. Checks whether the power choices really hold their watts.`)}
+              {BUTTONS.filter(([id]) => lab.minutes[id]).map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}
+            </Section>
+            <Section id="lab_more" icon={<FaEllipsisH />} title="More">
               <Row>
-                <Guard instead={<SendOnly />}>
-                  <Report />
+                <Guard>
+                  <Done lab={lab} />
                 </Guard>
               </Row>
-            )}
-            {button("thanks", "What is this?", () => openThanks())}
-            {lab.numbers > 0 && button("numbers", "Show the numbers", () => void openNumbers(), "All on one screen, for a photo.")}
-            {button("back", "Back to the normal version", () => void install("stable"), moving?.[0] === "stable" ? moving[1] : "Your own settings come back too. Send the report first.")}
+              <Row>
+                <Guard>
+                  <Cleaning lab={lab} again={() => ask("all", true)} mark={(yes) => void api.markCleaned(yes).then(look, look)} />
+                </Guard>
+              </Row>
+              {lab.numbers > 0 && button("numbers", "Show the numbers", () => void openNumbers(), "All on one screen, for a photo.")}
+              {button("thanks", "What is this?", () => openThanks())}
+              {lab.numbers === 0 && (
+                <Row>
+                  <Guard instead={<SendOnly />}>
+                    <Report />
+                  </Guard>
+                </Row>
+              )}
+            </Section>
+            {button("back", "Back to the normal version", () => void install("stable"), moving?.[0] === "stable" ? moving[1] : "Your own settings come back too.")}
           </>
         )}
       </PanelSection>

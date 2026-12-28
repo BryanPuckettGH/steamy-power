@@ -255,12 +255,59 @@ def everything_there(w):
     return {k: v for k, v in files(w).items() if not k.startswith("/proc")}
 
 
-def test_never_in_a_normal_version(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stop", [False, True])
+def test_the_diagnostic_in_the_normal_version(tmp_path, monkeypatch, stop):
+    """Sent by itself at its end, and never when it was stopped."""
+    got, told = [], []
+    monkeypatch.setattr(main, "own_version", lambda: "3.9.999")
+    monkeypatch.setattr(main.results.update, "get", lambda path: b"https://box.example.workers.dev")
+    monkeypatch.setattr(main.results, "post", lambda address, run, model: got.append(dict(run)))
+
     async def work():
-        monkeypatch.setattr(main, "own_version", lambda: "3.9.0")
         h = Run(tmp_path, monkeypatch)
-        assert await h.begin("fan") == "unavailable"
+        real = main.decky.emit
+
+        async def emit(event, *a):
+            if event == "diagnostic":
+                told.append(*a)
+            return await real(event, *a)
+        monkeypatch.setattr(main.decky, "emit", emit)
+        assert await h.begin("fan") == "started"
+        await h.p.stop_tests()
+        await h.w.run(14)
+        assert h.p.recorder.last is None and not told       # nobody agreed to anything
+        assert await h.p.run_tests("diagnostic", ANSWERS, True) == "started"
+        view = (await h.p.get_state(None))["diagnostic"]
+        assert view["running"] and view["left_s"] > 600
+        if stop:
+            for _ in range(200):
+                await h.second()
+            await h.p.stop_tests()
+            await h.w.run(30)
+        else:
+            assert "closed" not in {t for t, *_ in await h.until_over()}
+            await h.w.run(5)
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        view, last = await h.p.get_state(None), await h.p.results_state()
+        assert not view["diagnostic"]["running"] and view["diagnostic"]["sent"] is not stop
+        assert last["run"]["complete"] is not stop and last["unsent"] == (1 if stop else 0)
+        assert told == ["cancelled" if stop else "finished"] and len(got) == (0 if stop else 1)
+        if stop:
+            assert (await h.p.lab_state())["left"]
+            assert await h.p.send_results("")
         await h.p._unload()
+    go(work)
+
+
+def test_the_invitation_comes_once(tmp_path, monkeypatch):
+    async def work():
+        p = await Run(tmp_path, monkeypatch).w.start()
+        asked = lambda s: (s["diagnostic"]["invite"], s["diagnostic"]["measured"])
+        assert asked(await p.get_state(None)) == (True, True)
+        await p.invited()
+        assert asked(await p.get_state(None)) == (False, True)
+        await p._unload()
     go(work)
 
 

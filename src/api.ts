@@ -222,6 +222,8 @@ export type State = {
   report_path: string | null;
   developer: boolean;      // the page with test versions is open to the owner
   is_test: boolean;      // this copy is one
+  /** The one long run whose results are sent. `measured`: this model needs none any more. */
+  diagnostic: { invite: boolean; measured: boolean; running: boolean; left_s: number; sent: boolean };
   diag: { running: boolean; stage: string | null; done: number; result: Diagnosis | null };
   steamos_mode: string | null;
   mode_change: { was: string | null; by_plugin: boolean; ago: number } | null;
@@ -297,11 +299,10 @@ export type FanTune = {
 
 /** Only in test versions, see results.py. */
 export type Results = {
-  run: { at: number; sent: boolean } | null;
+  /** `agreed`: they were told that it is sent by itself. `ended`: "finished", or why it stopped. */
+  run: { at: number; sent: boolean; agreed: boolean; complete: boolean; ended: string } | null;
   unsent: number;
   recording: boolean;
-  signed_in: boolean;
-  code: string | null;
   busy: boolean;
   error: string | null;
   phone: string | null;      // the address for a phone in the same Wi-Fi
@@ -366,6 +367,7 @@ export const api = {
   setFanPreset: callable<[name: string, source: Source], boolean>("set_fan_preset"),
   setSteps: callable<[steps: number[], source: Source], boolean>("set_steps"),
   getMakers: callable<[], Maker[]>("get_makers"),
+  invited: callable<[], boolean>("invited"),
   welcomed: callable<[], boolean>("welcomed"),
   pickHandheld: callable<[id: string | null], boolean>("pick_handheld"),
   tellWorks: callable<[works: boolean | null], boolean>("tell_works"),
@@ -385,11 +387,10 @@ export const api = {
   markCleaned: callable<[yes: boolean], boolean>("mark_cleaned"),
   labNumbers: callable<[], LabNumbers>("lab_numbers"),
   handOut: callable<[on: boolean], boolean>("hand_out"),
-  runTests: callable<[which: string, answers: LabAnswers], string | false>("run_tests"),
+  runTests: callable<[which: string, answers: LabAnswers, agreed: boolean], string | false>("run_tests"),
   stopTests: callable<[], boolean>("stop_tests"),
   resultsState: callable<[], Results>("results_state"),
   sendResults: callable<[note: string], boolean>("send_results"),
-  forgetSender: callable<[], boolean>("forget_sender"),
   checkTestVersion: callable<[], { version: string; about: string[]; error?: undefined } | { error: string }>("check_test_version"),
   downloadVersion: callable<[which: "test" | "stable"], UpdateFile>("download_version"),
   downloadOther: callable<[which: Other], UpdateFile>("download_sister"),

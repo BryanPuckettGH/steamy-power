@@ -17,14 +17,9 @@ export const why = (error: string) => (error === "not_found" ? "There is no test
 
 const NOT_SENT: Record<string, string> = {
   not_set_up: "Sending is not set up yet in this test version.",
-  offline: "GitHub could not be reached. Check the Wi-Fi and press Send report again.",
-  no_code: "GitHub gave no code. Press Send report again.",
-  too_late: "The code was not typed in time. Press Send report for a new one.",
-  refused: "It was refused on GitHub's page.",
-  sign_in: "GitHub asks who you are again. Press Send report for a new code.",
+  offline: "The mailbox could not be reached. Check the Wi-Fi and press Send report again.",
   slow_down: "The mailbox is busy. Wait a minute and press Send report again.",
   full: "The mailbox is full right now. Your report stays here, please try again another day.",
-  no_access: "This account may not write to the private results. Is it the right one?",
 };
 
 /** A mistake in one part of the page must not take the rest with it, above all not Send report and Stop. */
@@ -84,17 +79,9 @@ export function Report() {
         {r.recording ? "Recording the test" : !run ? "No test to send yet" : !r.unsent ? "Sent. Your report has arrived, thank you!" : r.unsent === 1 ? "1 report is ready to send" : `${r.unsent} reports are ready to send`}
       </div>
       {run && !r.recording && <div className="sl-note" style={{ marginTop: 6 }}>{`Last test: ${new Date(run.at * 1000).toLocaleString(T.locale, { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}.`}</div>}
-      {r.code ? (
-        <div style={{ marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
-          On your phone, open <b>github.com/login/device</b> and type this code:
-          <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: ".08em", margin: "6px 0" }}>{r.code}</div>
-          The report goes out by itself after that. You only do this once.
-        </div>
-      ) : (
-        <div className="sl-note" style={{ marginTop: 6 }}>
-          It holds the watts, heat, fan, load and battery for each second, the busiest programs, and details about the device: model, BIOS, power limits, fan chip, battery health and Steamy's settings. No serial numbers, no account and no games. After a cleaning it also holds the comparison with the test before. It goes to a private mailbox that only I can read, and only when you press the button. - Bryan
-        </div>
-      )}
+      <div className="sl-note" style={{ marginTop: 6 }}>
+        It holds the watts, heat, fan, load and battery for each second, the busiest programs, and details about the device: model, BIOS, power limits, fan chip, battery health and Steamy's settings. No serial numbers, no account and no games. After a cleaning it also holds the comparison with the test before. It goes to a private mailbox that only I can read, and only when you press the button. - Bryan
+      </div>
       {r.error && <div className="sl-note" style={{ marginTop: 8, color: "#ffa64d" }}>{NOT_SENT[r.error] ?? "It could not be sent. Press Send report again."}</div>}
       {noWifi && !r.phone && <div className="sl-note" style={{ marginTop: 8, color: "#ffa64d" }}>That did not work. Check the Wi-Fi.</div>}
       {r.phone && (
@@ -104,7 +91,7 @@ export function Report() {
           {r.fetched ? "The phone has it." : "It works for 15 minutes."}
         </div>
       )}
-      {r.unsent > 0 && !r.recording && !r.code && !r.busy && (
+      {r.unsent > 0 && !r.recording && !r.busy && (
         <div style={{ marginTop: 10 }}>
           {/* Decky looks for it in Steam's own code, and a new Steam can hide it. */}
           {TextField && <TextField label="What does not work well, or why did you want to help? (optional)" value={note} onChange={(e) => setNote(e.target.value.slice(0, 1000))} />}
@@ -112,10 +99,9 @@ export function Report() {
         </div>
       )}
       <Focusable className="sl-buttons" flow-children="row">
-        {r.unsent > 0 && !r.recording && !r.code && <Press onPress={() => void api.sendResults(note).then((ok) => ok && setNote(""))}>{r.busy ? "Sending..." : "Send report"}</Press>}
-        {r.unsent > 0 && !r.recording && !r.code && <Press onPress={() => void openReport()}>See what is sent</Press>}
-        {run && !r.recording && !r.code && <Press on={!!r.phone} onPress={() => void api.handOut(!r.phone).then((ok) => setNoWifi(ok === false), () => setNoWifi(true))}>{r.phone ? "Stop sharing" : "Get it on my phone"}</Press>}
-        {(r.signed_in || r.code) && <Press onPress={() => void api.forgetSender()}>{r.code ? "Cancel" : "Sign out of GitHub"}</Press>}
+        {r.unsent > 0 && !r.recording && <Press onPress={() => void api.sendResults(note).then((ok) => ok && setNote(""))}>{r.busy ? "Sending..." : "Send report"}</Press>}
+        {r.unsent > 0 && !r.recording && <Press onPress={() => void openReport()}>See what is sent</Press>}
+        {run && !r.recording && <Press on={!!r.phone} onPress={() => void api.handOut(!r.phone).then((ok) => setNoWifi(ok === false), () => setNoWifi(true))}>{r.phone ? "Stop sharing" : "Get it on my phone"}</Press>}
       </Focusable>
     </div>
   );

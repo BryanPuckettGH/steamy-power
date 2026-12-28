@@ -3,6 +3,8 @@
  *  The other languages have the same entries, see index.ts. */
 export type Pair = [name: string, about: string];
 
+const an = (me: string) => `${/^(MSI|[AEIO](?!ne|LED))/.test(me) ? "an" : "a"} ${me}`;
+
 export const en = {
   /** For numbers and dates. */
   locale: "en-US",
@@ -312,6 +314,77 @@ export const en = {
     } as Record<string, string>,
   },
 
+  /** The one long run with all tests, whose results are sent. `me` is the name of the handheld. */
+  diagnostic: {
+    inviteTitle: (me: string) => `Help me make Steamy better on the ${me}`,
+    big: "This is the biggest Steamy update so far, and I would love to make it amazing for everyone. But I only own a Legion Go.",
+    ask: (me: string) => `You have ${an(me)}, and I can't measure one myself. Please run one full diagnostic on it. It shows me how warm the ${me} gets, what its fan does and how much power it uses, so I can tune Steamy for it. You only have to do it once, and it is the best way to give back to this project.`,
+    signed: "- Bryan",
+    points: {
+      time: "Takes about the time of a coffee break",
+      timeHelp: (minutes: number) => `About ${minutes} minutes. Put it down and leave it alone.`,
+      sent: "What gets sent",
+      sentHelp: "Only numbers about fan, heat, power and battery, your answers, and technical details such as model, BIOS, Steamy's settings and which programs are busy. No name, no account, no games and no serial number.",
+      where: "Where it goes",
+      whereHelp: "To a private mailbox on Cloudflare that only I can read. It is sent by itself at the end.",
+    },
+    start: "Let's do it",
+    later: "Not now",
+    findLater: "You can also start it later, under Help.",
+    ownTitle: "The biggest Steamy update so far",
+    own: (me: string) => `You have ${an(me)}, just like me. I have already measured mine from top to bottom, so there is nothing you need to do.`,
+    ownNews: "What you get from it: fewer watts now really means fewer watts. After full power, the chip could go on using far more than you picked, and that drained the battery.",
+    ownFriends: "Do you know somebody with another handheld? Their Steamy now asks them for one full diagnostic. That helps a lot.",
+    title: "Full diagnostic",
+    open: "Run the full diagnostic",
+    openHelp: (me: string) => `Helps me tune Steamy for the ${me}. Once is enough.`,
+    openDone: "Done and sent. Thank you!",
+    questions: "A few quick questions",
+    room: (f: number, c: number) => `Room temperature: about ${f}°F (${c}°C)`,
+    place: "Where is it during the test?",
+    places: { upright: "Upright, vents free", hands: "In my hands", flat: "Lying flat" } as Record<string, string>,
+    fan: "How is its fan?",
+    fans: { clean: "Recently cleaned", dusty: "Dusty", unknown: "I don't know" } as Record<string, string>,
+    cover: "Is there a case on it?",
+    covers: { none: "No", case: "Yes" } as Record<string, string>,
+    before: "Close your game first. Without the charger is best, with at least 40% battery.",
+    go: "Start and send the results",
+    running: "Leave it alone, it is working",
+    minutesLeft: (n: number) => `About ${n} min left`,
+    lastMinute: "Less than a minute left",
+    awake: "Keep this window open. If the screen goes dark, tap an empty spot to wake it up, so that it does not fall asleep.",
+    normal: "It gets loud and warm at times. That is part of the test, and it stops by itself if it gets too hot.",
+    charger: "Leave the charger as it is now, in or out.",
+    hide: "Hide this window",
+    stop: "Stop",
+    parts: { rest: "Resting", profile: "Fan and load", heat: "Heat", fan: "Fan speeds", graphics: "Graphics", load: "Steady load", device: "Its own fan", power: "Power choices", break: "Cooling down" } as Record<string, string>,
+    sending: "All done. Sending your results...",
+    sentTitle: "Thank you! Your results have arrived.",
+    sentText: (me: string) => `You just helped everybody with ${an(me)}. You never have to do this again.`,
+    notSent: "All done, but not sent yet",
+    notSentText: "Your results are saved here. Steamy tries again by itself when there is internet.",
+    tryNow: "Try now",
+    found: "What it found on yours",
+    atRest: "Power at rest",
+    hottest: "Hottest",
+    fastest: "Fastest fan",
+    stopped: "It stopped before the end",
+    stoppedText: "Nothing was sent. What was measured is saved, so you can go on where it stopped.",
+    goOn: "Go on",
+    sendThis: "Send what is there",
+    see: "See what is sent",
+    seen: "Of the long lists, only the beginning is shown.",
+    cant: {
+      battery: "The battery needs at least 20%, or plug in the charger.",
+      battery_all: "The battery needs at least 40%, or plug in the charger.",
+      game: "Close your game first.",
+      busy: "Another test is still running. Wait a moment and try again.",
+    } as Record<string, string>,
+    cantStart: "It could not start. Try again in a moment.",
+    toastDone: "The full diagnostic is done. Thank you!",
+    toastStopped: "The full diagnostic stopped before the end. Open Steamy Power to go on.",
+  },
+
   coolingTest: {
     title: "Is the fan dirty?",
     open: "Check if the fan is dirty",
@@ -587,6 +660,7 @@ export const en = {
   },
 
   help: {
+    groups: { tests: "Tests", wrong: "Something wrong?", know: "Good to know" },
     title: "Help",
     hintFan: "Loud fan, lights",
     hintReport: "Report",
@@ -901,7 +975,8 @@ export const en = {
     sister: "Made to go together",
     /** Only in the other languages: that a computer wrote them. */
     contact: "Is there a feature you would like? Write to me:",
-    count: "Based on feedback, AI will continue to be used at a bare minimum, and since my time is limited, I'm focusing on the devices people use the most. To help with that, once per installation and after each update, your device model and app version will be sent to GitHub so I can optimize compatibility for those devices. Only those two are sent and nothing else, so no name, no account, and no serial number.",
+    count: "Based on feedback, AI will continue to be used at a bare minimum, and since my time is limited, I'm focusing on the devices people use the most. To help with that, once per installation and after each update, your device model and app version will be sent to GitHub so I can optimize compatibility for those devices. Only those two are sent by themselves and nothing else, so no name, no account, and no serial number.",
+    diagnostic: "The full diagnostic is only sent if you start it. Its results go to a private mailbox on Cloudflare that only I can read.",
     translated: "",
     thanks: "Free and open source, BSD 3-Clause license. Built on ideas and code from Legion of Fans by marcodifatta, SimpleDeckyTDP by Aarron Lee and Legion Go 2 Companion by Rayek, and on what the maker of Decky Ally Companion measured on their own handhelds. Not made by Valve or by the maker of any handheld.",
   },

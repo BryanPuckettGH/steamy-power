@@ -1,35 +1,31 @@
-"""Only in test versions: what happened during a test, second by second, and the way to send it.
+"""What happened during a test, second by second, and the way to send it.
 
-It goes to a private repository of the owner, never to the public one, and only when somebody presses
-Send report. There is no key in this app. The owner signs in once, with a code on GitHub's own page,
-and what comes back can do nothing but write to that one repository. It stays on this handheld.
+It goes to a private mailbox of the owner of this app, which only takes reports in, and only for somebody who
+started the full diagnostic or pressed Send report. There is no key in this app.
 """
 
-import base64
 import json
 import os
 import re
 import ssl
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from collections import deque
 
 from . import anyreport, lab, update
 
-REPO = "BryanPuckettGH/steamy-results"
-CLIENT = "client-id.txt"     # on the branch with the test versions: the name of the GitHub App. It is public, no secret
 BEFORE_S, AFTER_S = 90, 10   # seconds kept from before a test, and recorded after it
 MOST = 3600                  # rows
 NOTE = 1000                  # letters that somebody can write along
-MAILBOX = "mailbox.txt"      # on the branch with the test versions: where reports go. See mailbox/README.md on the main branch
+MAILBOX = "mailbox.txt"      # where reports go, a file next to this app's code on GitHub. See mailbox/README.md
+BULK = ("rows", "programs", "names", "numbers", "bursts", "graphics", "report", "events")      # what nobody needs any more once it is sent
 MOST_BYTES = 1_700_000       # that it takes
 RUNS = 8                     # tests kept until they are sent
 PROGRAMS_S = 5               # how often it looks which programs are at work, and at all other numbers
 SAVE_S = 60                  # how often a run is saved while it goes on
 BUSIEST = 8
-SOON_S = 300                 # a key that ends this soon is changed for a new one first
+AGAIN_S, LATER_S = 15 * 60, 6 * 3600     # until the next try to send, and when more than the internet was in the way
 TICKS = os.sysconf("SC_CLK_TCK")
 SEEN = ("apu_w", "battery_w", "cpu_c", "gpu_c", "board_c", "nvme_c", "gpu_busy", "gpu_mhz", "cpu_mhz")
 WHAT = ("test", "part", "target_w", "work", "fan", "page")      # `page`: whether our page was on the screen
@@ -53,6 +49,9 @@ class Recorder:
         for run in self.runs:
             if run["ended"] == "running":       # Steam, the app or the whole handheld stopped in the middle
                 run["ended"] = "interrupted"
+            if run["sent"] and run.get("agreed"):
+                for k in BULK:
+                    run.pop(k, None)
 
     @property
     def last(self):
@@ -60,6 +59,12 @@ class Recorder:
 
     def unsent(self):
         return [r for r in self.runs if not r["sent"]]
+
+    def ready(self):
+        """Those that go out by themselves: a full diagnostic that somebody started, once it got to its end. What
+        was measured before it was stopped, and went on later, belongs to it."""
+        agreed = [r for r in self.unsent() if r.get("agreed")]
+        return agreed if any(r.get("complete") for r in agreed) else []
 
     def _busy(self):
         """Percent of the whole processor since the last look."""
@@ -154,44 +159,15 @@ class SendError(Exception):
     """Its text is a code, see WHY in developer.tsx."""
 
 
-def ask(method, url, data=None, key=None):
-    """(status, answer)"""
-    ca = next((c for c in update.CERTIFICATES if os.path.exists(c)), None)
-    headers = {"Accept": "application/json", "User-Agent": update.OURS.name, **({"Authorization": f"Bearer {key}"} if key else {})}
-    request = urllib.request.Request(url, None if data is None else json.dumps(data).encode(), {**headers, "Content-Type": "application/json"}, method=method)
+def mailbox(fetch):
+    """Its address."""
     try:
-        with urllib.request.urlopen(request, timeout=60, context=ssl.create_default_context(cafile=ca)) as r:
-            status, body = r.status, r.read(1_000_000)
-    except urllib.error.HTTPError as e:
-        status, body = e.code, e.read(1_000_000)
-    except OSError as e:
-        raise SendError("offline") from e
-    try:
-        answer = json.loads(body or b"{}")
-    except ValueError:
-        answer = {}
-    return status, answer if isinstance(answer, dict) else {}
-
-
-def client():
-    try:
-        name = update.get_test(CLIENT).decode().strip()
+        address = fetch(MAILBOX).decode().strip()
     except update.UpdateError as e:
         raise SendError("not_set_up" if str(e) == "not_found" else "offline") from e
-    if not re.fullmatch(r"[A-Za-z0-9._]{10,40}", name):
+    if not re.fullmatch(r"https://[a-z0-9.-]+\.workers\.dev", address):
         raise SendError("not_set_up")
-    return name
-
-
-def mailbox(fetch=None):
-    """Its address, or None as long as there is none."""
-    try:
-        address = (fetch or update.get_test)(MAILBOX).decode().strip()
-    except update.UpdateError as e:
-        if str(e) == "not_found":
-            return None
-        raise SendError("offline") from e
-    return address if re.fullmatch(r"https://[a-z0-9.-]+\.workers\.dev", address) else None
+    return address
 
 
 def packed(run):
@@ -241,92 +217,3 @@ def readable(run, most=6):
     for k in (*[k for k in first if k in run], *[k for k in run if k not in first and k != "sent"]):
         show(k, run[k], 0)
     return "\n".join(out)
-
-
-class Sender:
-    """`code`: what the owner has to type on GitHub's page, while it waits for that."""
-
-    def __init__(self, path, ask=ask, clock=time.time):
-        self.path, self.ask, self.clock = path, ask, clock
-        self.code = self._device = self._client = None
-        try:
-            with open(path) as f:
-                self.key = json.load(f)
-        except (OSError, ValueError):
-            self.key = None
-        if not (isinstance(self.key, dict) and isinstance(self.key.get("token"), str)):
-            self.key = None
-
-    def _keep(self, answer):
-        now = self.clock()
-        self.key = {"token": answer["access_token"], "until": now + answer["expires_in"] if answer.get("expires_in") else None,
-                    "refresh": answer.get("refresh_token")}
-        with open(os.open(self.path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-            json.dump(self.key, f)
-        os.replace(self.path + ".tmp", self.path)
-
-    def forget(self):
-        self.key = self.code = self._device = None
-        try:
-            os.remove(self.path)
-        except OSError:
-            pass
-
-    def _name(self):
-        self._client = self._client or client()
-        return self._client
-
-    def begin(self):
-        """Asks GitHub for a code."""
-        status, a = self.ask("POST", "https://github.com/login/device/code", {"client_id": self._name()})
-        if status != 200 or not all(a.get(k) for k in ("device_code", "user_code")):
-            raise SendError("no_code")
-        self.code, self._device = a["user_code"], a["device_code"]
-        self._wait, self._ends = max(5, a.get("interval") or 5), self.clock() + (a.get("expires_in") or 900)
-
-    def poll(self):
-        """Seconds until the next try, or None when it is signed in."""
-        if self.clock() > self._ends:
-            self.code = None
-            raise SendError("too_late")
-        status, a = self.ask("POST", "https://github.com/login/oauth/access_token", {
-            "client_id": self._name(), "device_code": self._device, "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
-        if a.get("access_token"):
-            self._keep(a)
-            self.code = None
-            return None
-        error = a.get("error")
-        if error == "slow_down":
-            self._wait += 5
-        elif error != "authorization_pending" and status < 500:
-            self.code = None
-            raise SendError("refused" if error == "access_denied" else "too_late" if error in ("expired_token", "token_expired") else "no_code")
-        return self._wait
-
-    def _token(self):
-        if self.key["until"] is not None and self.key["until"] - self.clock() < SOON_S:
-            status, a = self.ask("POST", "https://github.com/login/oauth/access_token", {
-                "client_id": self._name(), "grant_type": "refresh_token", "refresh_token": self.key["refresh"]})
-            if status >= 500:
-                raise SendError("offline")
-            if not a.get("access_token"):
-                self.forget()
-                raise SendError("sign_in")
-            self._keep(a)
-        return self.key["token"]
-
-    def send(self, run):
-        if self.key is None:
-            raise SendError("sign_in")
-        at = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(run["at"]))
-        body = json.dumps({k: v for k, v in run.items() if k != "sent"}, separators=(",", ":")).encode()
-        address = f"https://api.github.com/repos/{REPO}/contents/runs/{urllib.parse.quote(at + '_' + run['version'])}.json"
-        status, _ = self.ask("PUT", address, {"message": f"A test on {run['version']}", "content": base64.b64encode(body).decode()}, self._token())
-        if status == 401:
-            self.forget()
-            raise SendError("sign_in")
-        if status in (403, 404):
-            raise SendError("no_access")
-        # 422: this very run is there already.
-        if status not in (200, 201, 422):
-            raise SendError("offline" if status >= 500 else "failed")

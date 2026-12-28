@@ -7,11 +7,12 @@ import { openAbout, openWeb, OtherApps } from "./about";
 import { api, type ChargerNotice, type HistoryPoint, type Source, type State, type StreamOffer } from "./api";
 import { letGo, syncAwake } from "./awake";
 import { closeBattery, openBattery, testNews } from "./batterypage";
-import { MainChoice, SourceChoice } from "./choices";
+import { MainChoice, SourceChoice, SwitchChoice } from "./choices";
 import { closeCooling, coolingNews } from "./coolingtest";
 import { closeTune, tuneNews } from "./fantune";
 import { CoffeeCard } from "./coffee";
 import { DeveloperRow } from "./developer";
+import { closeDiagnostic, diagnosticNews, DiagnosticRow, openDiagnostic, showDiagnostic } from "./diagnostic";
 import { Hero } from "./hero";
 import { KidBanner, openKid } from "./kid";
 import { showPage, TestPage } from "./lab";
@@ -34,7 +35,7 @@ const OLD_NAME = "Steamy Legion";
 let greeted = false;   // once per start of Steam, also when somebody left the window without an answer
 
 /** An update would end a test, and its result opens a window of its own. */
-const testing = ({ battery_test: b, cooling_test: c, fan_tune: f }: State) => b.unseen || b.state !== null || b.off_s != null || !!c?.part || !!f?.part;
+const testing = ({ battery_test: b, cooling_test: c, fan_tune: f, diagnostic: d }: State) => d.running || b.unseen || b.state !== null || b.off_s != null || !!c?.part || !!f?.part;
 
 function Content() {
   const [state, setState] = useState<State | null>(null);
@@ -62,6 +63,18 @@ function Content() {
     greeted = true;
     openWelcome(state, refresh);
   }, [greet]);
+  // Once per handheld, and never on top of another window. An update comes first: the newest version asks better.
+  const invite = !!state && state.diagnostic.invite && !state.is_test && !state.welcome && !state.kid.locked && !testing(state) && !isOldPage(state.version) && situation === "one";
+  useEffect(() => {
+    if (!invite || !state) return;
+    const timer = setTimeout(() => {
+      if (greeted) return;
+      greeted = true;
+      openDiagnostic(state);
+      void api.invited();
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [invite]);
   // A battery test that ended with nobody there.
   const found = !!state && !state.welcome && !isOldPage(state.version) && state.battery_test.unseen && state.battery_test.off_s == null;
   useEffect(() => {
@@ -116,6 +129,7 @@ function Content() {
       <Styles />
       <PanelSection>
         <KidBanner state={state} act={act} />
+        {state.diagnostic.running && <DiagnosticRow state={state} />}
         <DeveloperRow state={state} />
         {update.available && update.ui}
         <Hero state={state} act={act} />
@@ -139,6 +153,7 @@ function Content() {
             <SourceChoice state={state} show={show} act={act} />
             {/* The key: a slider that still has to save does so before the other choices are shown. */}
             <MainChoice key={state.source.shown} state={state} act={act} refresh={refresh} />
+            <SwitchChoice state={state} act={act} />
           </div>
         )}
 
@@ -258,7 +273,13 @@ export default definePlugin(() => {
     tuneNews(news, (body) => toaster.toast({ title: T.fanTune.title, body, icon, duration: 15000 }));
   });
   const onLab = addEventListener<[news: string]>("lab", () => void syncAwake());
-  const onLabPage = addEventListener<[open: boolean]>("lab_page", showPage);
+  const onLabPage = addEventListener<[open: boolean]>("lab_page", (wanted) => {
+    if (BUILT.includes("-")) showPage(wanted);
+    else if (wanted) showDiagnostic();
+  });
+  const onDiagnostic = addEventListener<[news: string]>("diagnostic", (news) => {
+    if (!BUILT.includes("-")) diagnosticNews(news, (body) => toaster.toast({ title: T.name, body, icon, duration: 15000 }));
+  });
   const awakeTimer = setTimeout(syncAwake, 5000);      // a test may have ended while Steam was closed
   const onSaving = addEventListener<[percent: number]>("saving_started", (percent) => {
     toaster.toast({ title: T.toast.savingTitle(percent), body: T.toast.saving, icon, duration: 10000 });
@@ -330,6 +351,8 @@ export default definePlugin(() => {
       removeEventListener("fan_tune", onTune);
       removeEventListener("lab", onLab);
       removeEventListener("lab_page", onLabPage);
+      removeEventListener("diagnostic", onDiagnostic);
+      closeDiagnostic();
       closeTune();
       letGo();
       removeEventListener("fan_stopped_hot", onStopped);

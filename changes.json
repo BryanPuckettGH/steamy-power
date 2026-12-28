@@ -1,86 +1,15 @@
 [
   {
-    "version": "3.9.0-alpha.9",
+    "version": "3.9.999",
     "date": "2026-12-28",
     "changes": [
-      "One button, Check for updates, at the top of the test page. It asks GitHub at every press and always gets the newest test version.",
-      "When an update can't start, the page now says the real reason, right under the button.",
-      "The screen no longer goes dim during a test. Steam's own times come back afterwards.",
-      "Coming from the most power, the power choices now really hold their watts. Short extra run checks that."
-    ]
-  },
-  {
-    "version": "3.9.0-alpha.8",
-    "date": "2026-12-28",
-    "changes": [
-      "A short extra run for the Legion Go. It checks whether Indie really holds its few watts after full power, tries four ways to make it so, and does the graphics part again.",
-      "What to do: pull the charger out, press Short extra run, and press Send report when it is done."
-    ]
-  },
-  {
-    "version": "3.9.0-alpha.7",
-    "date": "2026-12-28",
-    "changes": [
-      "The page no longer breaks in the graphics part of the run, and the heavy drawing now really is heavy.",
-      "If a part of the page can't be shown, the rest stays, and Send report is always there.",
-      "What to do after a run on alpha.6: press Send report. Then press Graphics once, about 2 minutes, and send that too.",
-      "The page says plainly whether a report was sent."
-    ]
-  },
-  {
-    "version": "3.9.0-alpha.6",
-    "date": "2026-12-28",
-    "changes": [
-      "One fault no longer ends the whole run: a slow moment, a missing number or a fan that does not follow only costs that one part.",
-      "The screen now also stays on while the charger is plugged in.",
-      "More details: which program keeps the graphics busy, longer looks at each fan speed, and where the heat ends up when it has time.",
-      "The report to send is at the top of the page when the run is over.",
-      "What to do: close your game, press Run everything, leave the handheld alone until it is done, then press Send report."
-    ]
-  },
-  {
-    "version": "3.9.0-alpha.5",
-    "date": "2026-12-28",
-    "changes": [
-      "Before and after cleaning: run everything, clean the fan, and run everything again. Steamy shows how much cooler it stays, or how much slower the fan can run.",
-      "It only compares tests that were done the same way, and says so when the difference is too small to mean anything.",
-      "What to do: press Run everything, leave the handheld alone until it is done, then press Send report. If your fan is dusty, clean it and do it again."
-    ]
-  },
-  {
-    "version": "3.9.0-alpha.4",
-    "date": "2026-12-28",
-    "changes": [
-      "The tests now also run on other handhelds, Steam Deck included. There they only do what can be undone, and the fan is watched, not steered.",
-      "A box to write down what does not work well, and a look at the whole report before it is sent.",
-      "What to do: press Run everything, leave the handheld alone until it is done, then press Send report."
-    ]
-  },
-  {
-    "version": "3.9.0-alpha.3",
-    "date": "2026-12-28",
-    "changes": [
-      "Run everything now collects all the numbers needed to go on without the Legion: heat for many loads and fan speeds, the slowest fan, power limits, graphics, and what the Legion does by itself.",
-      "It saves after every part, skips a test that fails, and can go on where it stopped.",
-      "Get it on my phone and Show the numbers are there in case GitHub does not work.",
-      "What to do: battery at 50% or more, charger out, game closed, press Run everything, answer four short questions, leave it alone until it is done, then press Send report."
-    ]
-  },
-  {
-    "version": "3.9.0-alpha.2",
-    "date": "2026-12-28",
-    "changes": [
-      "The whole page is now only test buttons: run everything, or one short test at a time.",
-      "Each test writes down what the handheld does every second, plus details about the device, for the report.",
-      "What to do: close your game, press Run everything, leave the page open until it is done, then press Send report."
-    ]
-  },
-  {
-    "version": "3.9.0-alpha.1",
-    "date": "2026-12-28",
-    "changes": [
-      "Records the fan profile test second by second, and which programs were busy, to find out where the 17 W without a load came from.",
-      "What to do: run Make my own fan profile, then press Send report."
+      "The biggest update so far. It is so close to 4.0 that the number ran out of nines.",
+      "Full diagnostic: one run that measures how warm your handheld gets, what its fan does and how much power it uses. Steamy asks you once, and you find it under Help. I only own a Legion Go, so this is the best way to help me tune Steamy for yours.",
+      "Its results are only sent if you start it, to a private mailbox that only I can read. No name, no account, no games and no serial number.",
+      "Legion Go: fewer watts now really means fewer watts. After full power or your own watts, the chip could stay far above what you picked and drain the battery.",
+      "The screen no longer goes dim in the middle of a test. Steam's own times come back afterwards.",
+      "Easier to find your way: the choice for your game is higher up, and Help is sorted into tests, problems, and good to know.",
+      "When an update can't start, the developer page now says the real reason."
     ]
   },
   {
