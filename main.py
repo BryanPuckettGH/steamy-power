@@ -25,7 +25,7 @@ from steamy.curvefan import SLOWEST, CurveFan
 from steamy.diagnose import LOUD_RPM, START_C, Diagnosis, dump, static_findings
 from steamy.fan import CUSTOM, GUARD_C, PRESETS, STEP_TEMPS, FanController, interp
 from steamy.kidmode import KidMode
-from steamy.power import CPU_MODES, GPU_MODES, PARTS, RAILS, HeatCap, Power, nearest
+from steamy.power import CPU_MODES, GPU_MODES, PARTS, HeatCap, Power, nearest
 from steamy.saver import EXTRAS, Saver
 
 goodbye.patch()       # before anything else, so that _unload gets its turn whenever Decky stops us
@@ -963,6 +963,7 @@ class Plugin:
         if keep:
             clean = timers and {str(k): int(v) for k, v in timers.items() if isinstance(v, int) and v > 0}
             await asyncio.to_thread(self.bt.keep_timers, clean or None)
+            self._event("screen_timers", **(clean or {"back": True}))
         return {"awake": self.bt.running or self._testing() or self.measuring, "timers": self.bt.timers}
 
     # ------------------------------------------------------------ cooling test
@@ -1199,22 +1200,15 @@ class Plugin:
             # Later, when it had time to cool down. The charger only gets in the way once.
             self.todo.insert(0 if why == "charger" else len(self.todo), test)
 
-    def _leave_as(self, way):
-        """`way` out of the Custom mode, for the one test that compares them."""
-        self.power.leaving = way
-        self.power.leaving_with = dict(zip(RAILS, lab.INDIE_W))
-
     async def _lab_news(self, news, before):
         if self.lab.running:
             if self.fan.gave_up:
                 self.fan.reset(time.monotonic())
-            self._leave_as(self.lab.stage["leave"])
             after = self.now
             if before.parts() != after.parts() or before["power"] != after["power"]:
                 await self._hand_over(before)
             await self._new_stage()
             return
-        self._leave_as(None)
         test = self._lab_test
         self._ended(test, news)
         self._graphics_look(test, "over")

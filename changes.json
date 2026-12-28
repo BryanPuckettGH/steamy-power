@@ -4,7 +4,9 @@
     "date": "2026-12-28",
     "changes": [
       "One button, Check for updates, at the top of the test page. It asks GitHub at every press and always gets the newest test version.",
-      "When an update can't start, the page now says the real reason, right under the button."
+      "When an update can't start, the page now says the real reason, right under the button.",
+      "The screen no longer goes dim during a test. Steam's own times come back afterwards.",
+      "Coming from the most power, the power choices now really hold their watts. Short extra run checks that."
     ]
   },
   {

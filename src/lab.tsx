@@ -483,7 +483,7 @@ export function TestPage({ state, act }: { state: State; act: Act }) {
               </Row>
             )}
             {lab.left > 0 && button("left", `Go on where it stopped (${lab.left} left)`, () => ask("left"), "Everything before that is saved.")}
-            {lab.minutes.short && lab.numbers > 0 && button("short", "Short extra run", () => ask("short"), `About ${lab.minutes.short} minutes, after Run everything. Pull the charger out first. It checks whether Indie really holds its few watts, and does the graphics again.`)}
+            {lab.minutes.short && lab.numbers > 0 && button("short", "Short extra run", () => ask("short"), `About ${lab.minutes.short} minutes, after Run everything. Pull the charger out first. It checks whether the power choices really hold their watts, and does the graphics again.`)}
             {button("all", "Run everything", () => ask("all"), `About ${lab.minutes.all} minutes. This is the one that helps the most. Close your game first. The battery should be at 40% or more.`)}
             {lab.charger && <Note>Best is without the charger, because then the battery measures the power too. If the battery is low, leave it in.</Note>}
             {BUTTONS.filter(([id]) => lab.minutes[id]).map(([id, name, does]) => button(id, name, () => ask(id), `${does} About ${lab.minutes[id]} min.`))}

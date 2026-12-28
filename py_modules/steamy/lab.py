@@ -17,19 +17,19 @@ from .fan import STEP_TEMPS
 from .fantune import NEVER_C, RUSH_C, STOP_S, steer
 
 COOL_C, COOL_S = 60, 90      # after a cut the next stage waits until it is this cool, but no longer than this
-INDIE_W = (8, 15, 20)        # what Lenovo's quiet mode allows on the original Legion Go: steady, short, peak. Read from a real one
 BREAK_C, BREAK_S = 55, 90    # the same between two tests
 DEVICE = "device"            # its own fan control
 BURST_S, BURST_BEAT_S = 6, 0.05
 ENERGY = "/sys/class/powercap/intel-rapl:0/energy_uj"      # the processor counts its own energy. AMD's too, despite the name
 
 
-def stage(name, seconds, fan=None, watts=None, *, share=None, power="middle", own=False, moving=False, draw=0, closed=False, burst=False, leave=None):
+def stage(name, seconds, fan=None, watts=None, *, share=None, power="middle", own=False, moving=False, draw=0, closed=False, burst=False):
     """`watts`: work until the processor chip uses that much. `share`: always this much work, 0 to 1. `own`: with the
     owner's own fan and power. `moving`, `draw`: what the page shows, something small that turns or something
-    heavy. `leave`: how it comes out of the Custom mode, see set_power in power.py. `closed`: without the page. `burst`: also many looks at the power in a few seconds."""
+    heavy. `closed`: without the page.
+    `burst`: also many looks at the power in a few seconds."""
     return {"name": name, "seconds": seconds, "fan": fan, "watts": watts, "share": share, "power": power, "own": own,
-            "moving": moving, "draw": draw, "closed": closed, "burst": burst, "leave": leave}
+            "moving": moving, "draw": draw, "closed": closed, "burst": burst}
 
 
 def heat(watts, fans, power="middle"):
@@ -60,10 +60,9 @@ TESTS = {
                  stage("heavy and work", 30, 80, share=0.5, draw=2)],
     # What do the power choices really allow?
     "power": [stage(f"all work, {name}", 30, 90, share=1.0, power=choice) for choice, name in (("indie", "Indie"), ("middle", "middle"), ("aaa", "AAA"))],
-    # Does Indie hold its few watts when it comes after the most power? And which way out of Custom makes it so?
-    "limits": [s for way in (None, "wait", "around", "direct", "first") for s in (
-        stage(f"most power before {way or 'now'}", 12, 100, share=1.0, power="full"),
-        stage(f"Indie, {way or 'now'}", 25, 100, share=1.0, power="indie", leave=way))],
+    # Do the few watts really hold when they come after the most power? See _leave_custom in power.py.
+    "limits": [s for name, choice in (("Indie", "indie"), ("middle", "middle")) for s in (
+        stage(f"most power before {name}", 12, 100, share=1.0, power="full"), stage(f"{name} after most power", 25, 100, share=1.0, power=choice))],
     # What would the handheld do by itself?
     "device": [stage("own fan, no load", 25, DEVICE), stage("own fan, 12 W", 45, DEVICE, 12), stage("own fan, 18 W", 45, DEVICE, 18)],
     # Does our own page use power?

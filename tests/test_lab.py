@@ -360,24 +360,16 @@ def test_who_draws(tmp_path):
 def test_the_short_run(tmp_path, monkeypatch):
     async def work():
         h = Run(tmp_path, monkeypatch)
-        monkeypatch.setattr(main.Power, "LEAVE_S", 0)
         assert await h.begin("short") == "started"
-        p, ways, modes = h.p, [], []
-        write, rails = p.power._mode_write, p.power._write_rails
-        given = []
-        monkeypatch.setattr(p.power, "_write_rails", lambda r: given.append((p.power.leaving, list(r.values()))) or rails(r))
-        monkeypatch.setattr(p.power, "_mode_write", lambda mode: ways.append((p.power.leaving, mode)) or write(mode))
+        p, modes = h.p, {}
         for _ in range(900):
             await h.second()
-            if p.lab.running and p.lab.stage["name"].startswith("Indie") and p.lab.left(0) and p.now.power() == "indie":
-                modes.append((p.lab.stage["leave"], p.power.mode()))
+            if p.lab.running and p.lab.stage["name"].endswith("after most power"):
+                modes[p.lab.stage["name"]] = p.power.mode()
             if not p._testing():
                 break
         await h.w.run(14)
         assert [(d["test"], d["ended"]) for d in p.done] == [("limits", "finished"), ("rest", "finished"), ("graphics", "finished")]
-        assert {w for w, _ in ways} == {None, "wait", "around", "direct", "first"} and ("around", "balanced") in ways
-        assert {w for w, m in modes if m == "low-power"} == {None, "wait", "around", "direct", "first"}
-        assert ("first", [8, 15, 20]) in given and "direct" not in [w for w, _ in given]
-        assert p.power.leaving is None and h.all_back()
+        assert modes == {"Indie after most power": "low-power", "middle after most power": "balanced"} and h.all_back()
         await p._unload()
     go(work)

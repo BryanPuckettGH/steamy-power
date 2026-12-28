@@ -412,6 +412,10 @@ class Power:
             time.sleep(self.delay)
         if self.mode() == "custom" and self._write_rails(o["custom"]):
             self._ours_in_custom(False)
+            if self._brings_watts():
+                # Seen on a real Legion Go: with the next mode right behind them, the chip took these
+                # watts after that mode's own, and used 26 W in Indie, although all files said 8.
+                time.sleep(self.delay * 5)
 
     def _write_rails(self, rails):
         """Old values, kept inside today's limits."""
@@ -457,19 +461,8 @@ class Power:
             return False
         if rails is None:
             self._remember_power()
-            way = self.leaving if self.mode() == "custom" and mode != "custom" else None
-            if way == "first":
-                self._write_rails(self.leaving_with)
-                time.sleep(self.LEAVE_S)
-            elif way != "direct":
-                self._leave_custom(mode)
-            if way == "wait":
-                time.sleep(self.LEAVE_S)
+            self._leave_custom(mode)
             self._mode_write(mode)      # the firmware loads the watts that belong to it
-            if way == "around":
-                for step in (self.pick(LOW if mode != self.pick(LOW) else MIDDLE), mode):
-                    time.sleep(self.LEAVE_S)
-                    self._mode_write(step)
             time.sleep(self.delay)
             return self.mode() == mode
         if not self.ready(watts=True):
@@ -497,10 +490,6 @@ class Power:
             time.sleep(self.delay * (attempt + 1))
         self.log(f"{rails} not confirmed: mode={self.mode()} rails={self.rails()}")
         return False
-
-    # Only a test version sets this, see "limits" in lab.py. On a real Legion Go the chip still used 30 W in Indie
-    # after it came from Custom, although all files said 8. None: the way it always was.
-    leaving, leaving_with, LEAVE_S = None, None, 1.5
 
     def set_tdp(self, tdp):
         return self.set_power(*self.goal({"tdp": tdp}))
