@@ -17,7 +17,7 @@ import time
 from collections import deque
 
 import decky
-from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, fantune, goodbye, handhelds, hw, lowbattery, rename, settings as cfg, streaming, system, update
+from steamy import anyreport, batterytest, charging, coolingtest, counter, devices, fantest, fantune, goodbye, handhelds, hw, lowbattery, rename, results, settings as cfg, streaming, system, update
 from steamy.backups import Backups
 from steamy.choices import EMPTY, SAVING, SOURCES, SWITCHES, Choices, easing, situation
 from steamy.curvefan import SLOWEST, CurveFan
@@ -205,6 +205,9 @@ class Plugin:
         self.bt = batterytest.BatteryTest(self.sys, RUNTIME, decky.logger.error)
         self.ct = coolingtest.CoolingTest(RUNTIME, batterytest.Load(), decky.logger.error)
         self.tune, self._tune_work = fantune.FanTune(batterytest.Load()), 0
+        self.recorder = results.Recorder(self.sys, os.path.join(RUNTIME, "last-test.json"))
+        self.sender = results.Sender(os.path.join(RUNTIME, "results-key.json"))
+        self.sending, self.send_error = None, None
         self.saver = Saver(self.sys, os.path.join(RUNTIME, "battery-saver.json"), decky.logger.error)
         self.sensors, self.history = {}, deque(maxlen=300)
         self.rpm = None
@@ -323,6 +326,8 @@ class Plugin:
         self.bt.end("interrupted")
         self.ct.end("interrupted")
         self.tune.end("interrupted")
+        if self.sending:
+            self.sending.cancel()
         await self._stop_diagnosis()
         if self.fan_ok:
             self.fan.release()
@@ -546,6 +551,7 @@ class Plugin:
                 await self._watch_off(now, s)
                 await self._watch_cooling(now, s)
                 await self._watch_tune(now, s)
+                self._record(now, s)
                 await self._watch_once(now, s)
                 await self._watch_charge_limit(now, s)
                 self._watch_noise(now, temp, s)
@@ -1020,6 +1026,63 @@ class Plugin:
         """One look says little: the number jumps from second to second."""
         seen = [w for at, *_, w in self.history if w is not None and time.monotonic() - at <= fantune.BEFORE_S]
         return round(fantune.mean(seen), 1) if seen else None
+
+    def _record(self, now, s):
+        try:
+            if self.recorder.look(now, s, self.tune, self.rpm):
+                self.recorder.keep(self._about_test())
+        except Exception:       # only for finding out more: it must never reach the fan
+            decky.logger.exception("recording failed")
+
+    def _about_test(self):
+        found = self.tune.result if self.tune.last == "finished" else None
+        return {"version": own_version(), "device": {k: self.info.get(k) for k in ("model", "bios", "os", "kernel")}, "ended": self.tune.last,
+                "result": found, "points": self.tune.points, "power_mode": self.power.mode(), "charger": bool(self.sensors.get("ac_online")),
+                "battery": self.sensors.get("battery_pct"), "other_tools": [c["name"] for c in self.conflicts]}
+
+    async def results_state(self):
+        run = self.recorder.last
+        return {"run": run and {"at": run["at"], "ended": run["ended"], "seconds": len(run["rows"]), "sent": run["sent"]}, "recording": self.recorder.on,
+                "signed_in": self.sender.key is not None, "code": self.sender.code, "busy": bool(self.sending and not self.sending.done()), "error": self.send_error}
+
+    @setting
+    async def send_results(self):
+        """Somebody pressed Send report. The first time GitHub has to be told who that is: then the page
+        shows a code, and it goes on by itself once that was typed there."""
+        if self.recorder.last is None or self.sending and not self.sending.done():
+            return False
+        self.send_error = None
+        self.sending = asyncio.get_running_loop().create_task(self._send_results())
+        return True
+
+    async def _send_results(self):
+        try:
+            if self.sender.key is None:
+                await asyncio.to_thread(self.sender.begin)
+                wait = self.sender._wait
+                while wait is not None:
+                    await asyncio.sleep(wait)
+                    wait = await asyncio.to_thread(self.sender.poll)
+            run = self.recorder.last
+            await asyncio.to_thread(self.sender.send, run)
+            run["sent"] = True
+            self.recorder.save()
+            self._event("results", now="sent")
+        except results.SendError as e:
+            self.send_error = str(e)
+            self._event("results", now="failed", why=str(e))
+        except (OSError, KeyError, TypeError, ValueError) as e:
+            self.send_error = "failed"
+            decky.logger.exception("sending results failed")
+            self._event("results", now="failed", why=type(e).__name__)
+
+    @setting
+    async def forget_sender(self):
+        if self.sending:
+            self.sending.cancel()
+        self.sender.forget()
+        self.send_error = None
+        return True
 
     async def _watch_tune(self, now, s):
         if not self.tune.running:
@@ -2165,7 +2228,7 @@ class Plugin:
 
     async def check_test_version(self):
         """The newest test version, for the developer page."""
-        if self.kid.locked() or not self.settings["developer"]:
+        if self.kid.locked() or not (self.settings["developer"] or update.is_test(own_version())):
             return {"error": "locked"}
         try:
             version, about = await asyncio.to_thread(update.latest_test)
@@ -2175,7 +2238,7 @@ class Plugin:
 
     async def download_version(self, which):
         """"test": the newest test version. "stable": the normal one, also when its number is lower."""
-        if self.kid.locked() or which == "test" and not self.settings["developer"]:
+        if self.kid.locked() or which == "test" and not (self.settings["developer"] or update.is_test(own_version())):
             return {"error": "locked"}
         return await (self._download(update.download_test, own_version()) if which == "test" else self._download(update.download, None))
 

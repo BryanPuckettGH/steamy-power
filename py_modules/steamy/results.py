@@ -1,0 +1,216 @@
+"""Only in test versions: what happened during a test, second by second, and the way to send it.
+
+It goes to a private repository of the owner, never to the public one, and only when somebody presses
+Send report. There is no key in this app. The owner signs in once, with a code on GitHub's own page,
+and what comes back can do nothing but write to that one repository. It stays on this handheld.
+"""
+
+import base64
+import json
+import os
+import ssl
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import deque
+
+from . import update
+
+REPO = "BryanPuckettGH/steamy-results"
+CLIENT_ID = ""               # of the GitHub App. It is public, no secret
+BEFORE_S, AFTER_S = 90, 10   # seconds kept from before a test, and recorded after it
+MOST = 3600                  # rows
+PROGRAMS_S = 5               # how often it looks which programs are at work
+BUSIEST = 8
+SOON_S = 300                 # a key that ends this soon is changed for a new one first
+TICKS = os.sysconf("SC_CLK_TCK")
+SEEN = ("apu_w", "battery_w", "cpu_c", "gpu_c", "gpu_busy", "gpu_mhz", "cpu_mhz")
+COLUMNS = ("second", "part", "target_w", "work", "fan", "rpm", "cpu_busy", *SEEN)
+
+
+class Recorder:
+    def __init__(self, sys_, path):
+        self.s, self.path = sys_, path
+        self.rows, self.programs = deque(maxlen=BEFORE_S), []
+        self.on, self._until, self._begin = False, None, None
+        self._cpu = self._each = None
+        self._looked = -1e9
+        try:
+            with open(path) as f:
+                self.last = json.load(f)
+        except (OSError, ValueError):
+            self.last = None
+
+    def _busy(self):
+        """Percent of the whole processor since the last look."""
+        try:
+            now = [int(v) for v in self.s.read("/proc/stat").splitlines()[0].split()[1:9]]
+        except (AttributeError, IndexError, ValueError):
+            return None
+        before, self._cpu = self._cpu, now
+        if before is None or sum(now) <= sum(before):
+            return None
+        idle = now[3] + now[4] - before[3] - before[4]
+        return round(100 * (1 - idle / (sum(now) - sum(before))), 1)
+
+    def _programs(self, now):
+        """The busiest ones, in percent of one core."""
+        each = {}
+        for path in self.s.glob("/proc/[0-9]*/stat"):
+            name, _, rest = (self.s.read(path) or "").rpartition(") ")
+            rest = rest.split()
+            if len(rest) > 12:
+                each[path] = name.partition("(")[2], int(rest[11]) + int(rest[12])
+        before, self._each = self._each, each
+        past, self._looked = now - self._looked, now
+        if before is None:
+            return []
+        used = [(name, round(100 * (ticks - before[p][1]) / TICKS / past, 1)) for p, (name, ticks) in each.items() if p in before]
+        return sorted((u for u in used if u[1] >= 1), key=lambda u: -u[1])[:BUSIEST]
+
+    def look(self, now, sensors, tune, rpm):
+        """Once a second. True when a run was just completed."""
+        if tune.running and not self.on:
+            self.on, self._begin, self._until = True, now, None
+            self.rows = deque(self.rows, maxlen=MOST)
+            self.programs = [p for p in self.programs if now - p[0] <= BEFORE_S]
+        view = tune.view(now)
+        self.rows.append((now, view["part"], view["part"] and tune.target and round(tune.target, 1), round(tune.load.share, 3), view["fan"], rpm,
+                          self._busy(), *(sensors.get(k) for k in SEEN)))
+        if now - self._looked >= PROGRAMS_S:
+            self.programs = self.programs[-(MOST // PROGRAMS_S):] + [(now, self._programs(now))]
+        if not self.on or tune.running:
+            return False
+        self._until = self._until or now + AFTER_S
+        if now < self._until:
+            return False
+        self.on = False
+        return True
+
+    def keep(self, about):
+        begin = self._begin
+        self.last = {**about, "at": round(time.time()), "sent": False, "columns": COLUMNS,
+                     "rows": [(round(r[0] - begin), *r[1:]) for r in self.rows],
+                     "programs": [(round(at - begin), found) for at, found in self.programs]}
+        self.rows = deque(self.rows, maxlen=BEFORE_S)
+        return self.save()
+
+    def save(self):
+        try:
+            with open(self.path + ".tmp", "w") as f:
+                json.dump(self.last, f)
+            os.replace(self.path + ".tmp", self.path)
+            return True
+        except OSError:
+            return False
+
+
+class SendError(Exception):
+    """Its text is a code, see WHY in developer.tsx."""
+
+
+def ask(method, url, data=None, key=None):
+    """(status, answer)"""
+    ca = next((c for c in update.CERTIFICATES if os.path.exists(c)), None)
+    headers = {"Accept": "application/json", "User-Agent": update.OURS.name, **({"Authorization": f"Bearer {key}"} if key else {})}
+    request = urllib.request.Request(url, None if data is None else json.dumps(data).encode(), {**headers, "Content-Type": "application/json"}, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=30, context=ssl.create_default_context(cafile=ca)) as r:
+            status, body = r.status, r.read(1_000_000)
+    except urllib.error.HTTPError as e:
+        status, body = e.code, e.read(1_000_000)
+    except OSError as e:
+        raise SendError("offline") from e
+    try:
+        answer = json.loads(body or b"{}")
+    except ValueError:
+        answer = {}
+    return status, answer if isinstance(answer, dict) else {}
+
+
+class Sender:
+    """`code`: what the owner has to type on GitHub's page, while it waits for that."""
+
+    def __init__(self, path, ask=ask, clock=time.time):
+        self.path, self.ask, self.clock = path, ask, clock
+        self.code = self._device = None
+        try:
+            with open(path) as f:
+                self.key = json.load(f)
+        except (OSError, ValueError):
+            self.key = None
+        if not (isinstance(self.key, dict) and isinstance(self.key.get("token"), str)):
+            self.key = None
+
+    def _keep(self, answer):
+        now = self.clock()
+        self.key = {"token": answer["access_token"], "until": now + answer["expires_in"] if answer.get("expires_in") else None,
+                    "refresh": answer.get("refresh_token")}
+        with open(os.open(self.path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(self.key, f)
+        os.replace(self.path + ".tmp", self.path)
+
+    def forget(self):
+        self.key = self.code = self._device = None
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+    def begin(self):
+        """Asks GitHub for a code."""
+        if not CLIENT_ID:
+            raise SendError("not_set_up")
+        status, a = self.ask("POST", "https://github.com/login/device/code", {"client_id": CLIENT_ID})
+        if status != 200 or not all(a.get(k) for k in ("device_code", "user_code")):
+            raise SendError("no_code")
+        self.code, self._device = a["user_code"], a["device_code"]
+        self._wait, self._ends = max(5, a.get("interval") or 5), self.clock() + (a.get("expires_in") or 900)
+
+    def poll(self):
+        """Seconds until the next try, or None when it is signed in."""
+        if self.clock() > self._ends:
+            self.code = None
+            raise SendError("too_late")
+        status, a = self.ask("POST", "https://github.com/login/oauth/access_token", {
+            "client_id": CLIENT_ID, "device_code": self._device, "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+        if a.get("access_token"):
+            self._keep(a)
+            self.code = None
+            return None
+        error = a.get("error")
+        if error == "slow_down":
+            self._wait += 5
+        elif error != "authorization_pending" and status < 500:
+            self.code = None
+            raise SendError("refused" if error == "access_denied" else "too_late" if error in ("expired_token", "token_expired") else "no_code")
+        return self._wait
+
+    def _token(self):
+        if self.key["until"] is not None and self.key["until"] - self.clock() < SOON_S:
+            status, a = self.ask("POST", "https://github.com/login/oauth/access_token", {
+                "client_id": CLIENT_ID, "grant_type": "refresh_token", "refresh_token": self.key["refresh"]})
+            if status >= 500:
+                raise SendError("offline")
+            if not a.get("access_token"):
+                self.forget()
+                raise SendError("sign_in")
+            self._keep(a)
+        return self.key["token"]
+
+    def send(self, run):
+        if self.key is None:
+            raise SendError("sign_in")
+        at = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(run["at"]))
+        body = json.dumps({k: v for k, v in run.items() if k != "sent"}, separators=(",", ":")).encode()
+        address = f"https://api.github.com/repos/{REPO}/contents/runs/{urllib.parse.quote(at + '_' + run['version'])}.json"
+        status, _ = self.ask("PUT", address, {"message": f"A test on {run['version']}", "content": base64.b64encode(body).decode()}, self._token())
+        if status == 401:
+            self.forget()
+            raise SendError("sign_in")
+        if status in (403, 404):
+            raise SendError("no_access")
+        # 422: this very run is there already.
+        if status not in (200, 201, 422):
+            raise SendError("offline" if status >= 500 else "failed")

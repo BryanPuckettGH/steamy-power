@@ -295,6 +295,16 @@ export type FanTune = {
   used: boolean;
 };
 
+/** Only in test versions, see results.py. */
+export type Results = {
+  run: { at: number; ended: string; seconds: number; sent: boolean } | null;
+  recording: boolean;
+  signed_in: boolean;
+  code: string | null;
+  busy: boolean;
+  error: string | null;
+};
+
 /** Our other apps. */
 export type Other = "glowy" | "remappy";
 
@@ -321,6 +331,9 @@ export const api = {
   setEngine: callable<[part: "gpu" | "cpu", value: string, source: Source], boolean>("set_engine"),
   checkUpdate: callable<[now: boolean], Found>("check_update"),
   downloadUpdate: callable<[], UpdateFile>("download_update"),
+  resultsState: callable<[], Results>("results_state"),
+  sendResults: callable<[], boolean>("send_results"),
+  forgetSender: callable<[], boolean>("forget_sender"),
   checkTestVersion: callable<[], { version: string; about: string[]; error?: undefined } | { error: string }>("check_test_version"),
   downloadVersion: callable<[which: "test" | "stable"], UpdateFile>("download_version"),
   downloadOther: callable<[which: Other], UpdateFile>("download_sister"),

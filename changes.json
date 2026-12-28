@@ -1,5 +1,13 @@
 [
   {
+    "version": "3.9.0-alpha.1",
+    "date": "2026-12-28",
+    "changes": [
+      "Records the fan profile test second by second, and which programs were busy, to find out where the 17 W without a load came from.",
+      "What to do: run Make my own fan profile, then press Send report."
+    ]
+  },
+  {
     "version": "3.8.0",
     "date": "2026-12-28",
     "changes": [
